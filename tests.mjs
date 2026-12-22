@@ -36,3 +36,11 @@ test('rejects Drive full-file responses to partial requests',async()=>{
  const source=driveRangeSource({id:'EXAMPLE_VIDEO_FILE_1234',size:100,getToken:()=> 'test-token',fetcher:async()=>new Response(new Uint8Array(100),{status:200})});
  await assert.rejects(()=>new Response(source.read(0,10)).arrayBuffer(),/fragmento solicitado/);source.dispose();
 });
+test('temporary rate limit is retried without changing authorization or byte range',async()=>{
+ const waits=[],requests=[];const source=driveRangeSource({id:'EXAMPLE_VIDEO_FILE_1234',size:8,getToken:()=> 'ephemeral',retryWait:async(ms)=>waits.push(ms),fetcher:async(_url,{headers})=>{requests.push(headers);return requests.length===1?new Response(null,{status:429}):new Response(new Uint8Array(8),{status:206,headers:{'content-range':'bytes 0-7/8'}});}});
+ assert.equal((await new Response(source.read(0,8)).arrayBuffer()).byteLength,8);assert.equal(waits.length,1);assert.deepEqual(requests[0],requests[1]);source.dispose();
+});
+test('thumbnail source has a strict byte and request budget and never retries',async()=>{
+ let calls=0;const source=driveRangeSource({id:'EXAMPLE_VIDEO_FILE_1234',size:100,maxBytes:8,maxRequests:1,getToken:()=> 'test',fetcher:async()=>{calls++;return new Response(new Uint8Array(4),{status:206});}});
+ await new Response(source.read(0,4)).arrayBuffer();await assert.rejects(()=>new Response(source.read(4,8)).arrayBuffer(),/Límite de solicitudes/);await assert.rejects(()=>new Response(source.read(8,12)).arrayBuffer(),/Límite de datos/);assert.equal(calls,1);source.dispose();
+});

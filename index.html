@@ -69,7 +69,35 @@
 <div id="overlay" class="mobile-overlay" hidden></div>
 <dialog id="detail" class="dialog"><div class="dialog-bar"><span id="detailLabel">Ficha del libro</span><button class="icon-btn close" data-close="detail" aria-label="Cerrar">×</button></div><div id="detailBody"></div></dialog>
 <dialog id="reader" class="dialog reader"><div class="dialog-bar"><div id="readerTitle">Vista previa</div><button class="icon-btn close" data-close="reader" aria-label="Cerrar vista previa">×</button></div><p class="reader-note">Muestra de hasta cuatro páginas del archivo. Para leer el libro completo, utiliza Google Drive si tienes autorización.</p><div class="preview-scroll" id="previewPages"></div></dialog>
-<dialog id="videoPlayer" class="dialog video-dialog"><div class="dialog-bar"><span id="videoTitle">Reproductor</span><button class="icon-btn close" data-close="videoPlayer" aria-label="Cerrar vídeo">×</button></div><div class="video-stage"><canvas id="videoCanvas" width="640" height="360" aria-label="Vídeo"></canvas></div><div class="video-controls"><div class="video-timeline"><input id="videoSeek" type="range" min="0" max="1" step=".1" value="0" aria-label="Posición de reproducción"><span id="videoTime">00:00 / —</span></div><div class="video-control-row"><button id="videoBack" class="outline" aria-label="Retroceder diez segundos">−10s</button><button id="videoPlay" class="primary">▶ Reproducir</button><button id="videoForward" class="outline" aria-label="Avanzar diez segundos">+10s</button><label class="volume-label">Volumen <input id="videoVolume" type="range" min="0" max="1" step=".05" value="1"></label><button id="videoFullscreen" class="outline" aria-label="Pantalla completa">⛶</button></div><p id="videoStatus" role="status" class="video-status"></p><div class="video-control-row"><button id="videoPrev" class="outline">‹ Anterior</button><button id="videoNext" class="outline">Siguiente ›</button><label id="videoTrack" hidden>Audio <select id="videoTrackSelect"></select></label><a id="videoOriginal" class="text-btn" target="_blank" rel="noopener noreferrer">Original en Drive</a></div></div></dialog>
+<section id="videoPlayer" class="cinema" role="dialog" aria-modal="true" aria-label="Reproductor de ALOJO MORA" hidden>
+  <div id="videoStage" class="cinema-stage"><canvas id="videoCanvas" width="640" height="360" aria-label="Vídeo"></canvas></div>
+  <div id="videoChrome" class="cinema-chrome">
+    <header class="cinema-top">
+      <button id="videoClose" class="cinema-icon" aria-label="Volver a la biblioteca" title="Volver"><span aria-hidden="true">←</span></button>
+      <div class="cinema-heading"><span id="videoSeriesTitle"></span><strong id="videoTitle">Reproductor</strong></div>
+      <button id="videoEpisodesBtn" class="cinema-label-button" aria-expanded="false" aria-controls="videoEpisodesPanel"><span aria-hidden="true">☷</span> Episodios</button>
+    </header>
+    <div class="cinema-center">
+      <button id="videoBack" class="cinema-icon cinema-jump" aria-label="Retroceder diez segundos"><span aria-hidden="true">↶</span><small>10</small></button>
+      <button id="videoPlay" class="cinema-play" aria-label="Reproducir">▶</button>
+      <button id="videoForward" class="cinema-icon cinema-jump" aria-label="Avanzar diez segundos"><span aria-hidden="true">↷</span><small>10</small></button>
+    </div>
+    <footer class="cinema-bottom">
+      <div class="cinema-progress"><input id="videoSeek" type="range" min="0" max="1" step=".1" value="0" aria-label="Posición de reproducción"><span id="videoTime">00:00 / —</span></div>
+      <div class="cinema-actions">
+        <div class="cinema-actions-left"><button id="videoPrev" class="cinema-label-button" aria-label="Episodio anterior">⏮ <span>Anterior</span></button><button id="videoNext" class="cinema-label-button" aria-label="Episodio siguiente"><span>Siguiente</span> ⏭</button></div>
+        <div class="cinema-actions-right"><button id="videoMute" class="cinema-icon" aria-label="Silenciar" title="Silenciar">♪</button><input id="videoVolume" type="range" min="0" max="1" step=".05" value="1" aria-label="Volumen"><label id="videoTrack" class="cinema-track" hidden><span>Audio</span><select id="videoTrackSelect" aria-label="Pista de audio"></select></label><button id="videoFullscreen" class="cinema-icon" aria-label="Pantalla completa" title="Pantalla completa">⛶</button></div>
+      </div>
+      <div class="cinema-status-line"><span id="videoStatus" role="status"></span><a id="videoOriginal" target="_blank" rel="noopener noreferrer">Original en Drive</a></div>
+    </footer>
+  </div>
+  <div id="videoLoading" class="cinema-loading" role="status" hidden><span class="cinema-spinner" aria-hidden="true"></span><span id="videoLoadingText">Preparando episodio…</span></div>
+  <div id="videoEpisodeBackdrop" class="cinema-backdrop" hidden></div>
+  <aside id="videoEpisodesPanel" class="cinema-episodes" aria-label="Lista de episodios" hidden>
+    <header><div><strong>Episodios</strong><small id="videoEpisodesSeries"></small></div><button id="videoEpisodesClose" class="cinema-icon" aria-label="Cerrar lista de episodios">×</button></header>
+    <div id="videoEpisodeList" class="cinema-episode-list"></div>
+  </aside>
+</section>
 <dialog id="manage" class="dialog compact"><div class="dialog-bar"><span>Gestionar biblioteca</span><button class="icon-btn close" data-close="manage" aria-label="Cerrar">×</button></div><div class="manage-body"><h2>Tu catálogo</h2><p id="manageStatus"></p><button class="primary" id="syncBtn">Actualizar desde Drive</button><label class="remember-row"><input type="checkbox" id="manageRemember"><span>Recordar catálogo en este dispositivo<small>Al desactivarlo, se elimina la copia recordada.</small></span></label><button class="outline" id="clearCacheBtn">Borrar portadas y fichas guardadas</button><label for="inviteScope">Enlace para compartir<select id="inviteScope"><option value="">Carpeta conectada</option></select></label><button class="outline" id="copyInviteBtn">Copiar enlace de acceso</button><button class="outline" id="switchAccountBtn">Cambiar de cuenta</button><button class="outline" id="disconnectBtn">Cerrar sesión y olvidar dispositivo</button><p class="notice">Sube archivos a las carpetas de Media; se detectarán al actualizar, o cada cinco minutos mientras esté conectada y abierta. Las fichas y portadas se guardan de forma local en este dispositivo.</p><p class="detail-note">Para invitar a alguien: autoriza su cuenta en Google Cloud (usuarios de prueba), comparte Media o una subcarpeta como lector en Drive y envíale el enlace. Copiar el enlace no otorga acceso.</p></div></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="https://accounts.google.com/gsi/client" async defer></script><script src="./vendor/jszip.min.js" defer></script><script type="module" src="./app.js"></script>
