@@ -270,3 +270,16 @@ dialog{background:#fff;color:var(--text);border:1px solid var(--border);box-shad
 }
 @media(prefers-reduced-motion:reduce){.auto-next-track,.auto-next-track:after{transition:none}.feature-play:active{transform:none}}
 .feature-art>img{display:block;width:100%;height:100%;object-fit:cover}
+
+/* Gesture brightness affects video pixels only; controls keep their own contrast. */
+.cinema-stage{touch-action:none}
+.cinema-stage canvas{filter:brightness(var(--video-brightness,1))}
+.brightness-hud{position:absolute;z-index:3;top:50%;left:max(20px,calc(env(safe-area-inset-left) + 12px));transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:12px;padding:13px 12px 11px;border:1px solid #ffffff24;border-radius:22px;background:#1e1638e8;color:#fff;box-shadow:0 8px 28px #0005;pointer-events:none;font-variant-numeric:tabular-nums}
+.brightness-hud svg{color:#d8c6ff;flex-shrink:0}
+.brightness-hud-bar{width:7px;height:clamp(64px,18dvh,120px);border-radius:20px;background:#ffffff25;position:relative;overflow:hidden}
+.brightness-hud-bar i{display:block;position:absolute;bottom:0;left:0;width:100%;height:61.5%;background:linear-gradient(#d5b9ff,#8e62f2);border-radius:20px}
+.brightness-hud strong{font-size:11px;line-height:1}
+.cinema-settings-body .brightness-setting>span{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.brightness-setting output{color:#d5baff;font-weight:650;font-variant-numeric:tabular-nums}
+.brightness-setting input{width:100%;height:28px;min-width:0;accent-color:#a78bfa;cursor:pointer;touch-action:none}
+.brightness-setting small{font-size:11px;color:#c5bad5}

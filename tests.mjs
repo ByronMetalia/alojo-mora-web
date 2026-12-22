@@ -93,3 +93,37 @@ test('MKV audio languages translate cleanly, respect metadata and do not invent 
  const tracks=labelAudioTracks([{index:0,language:'spa',supported:true},{index:1,language:'es',supported:true},{index:2,language:'eng',supported:false},{index:3,language:'und'}]);
  assert.deepEqual(tracks.map(t=>t.label),['Español (1)','Español (2)','Inglés','Audio 4']);assert.equal(tracks[2].supported,false);
 });
+
+import {normalizeBrightness,brightnessFromSwipe,createScreenKeeper} from './player-comfort.js';
+test('brightness gestures raise/lower displayed pixels, clamp limits and preserve original default',()=>{
+ assert.equal(normalizeBrightness(''),100);assert.equal(normalizeBrightness('invalid'),100);
+ assert.equal(normalizeBrightness(200),150);assert.equal(normalizeBrightness(0),20);
+ assert.equal(brightnessFromSwipe(100,-130,400),150);assert.equal(brightnessFromSwipe(100,130,400),50);
+ assert.equal(brightnessFromSwipe(100,10000,300),20);assert.equal(brightnessFromSwipe(20,-10000,300),150);
+ assert.equal(brightnessFromSwipe(70,0,400),70);
+});
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+function screenSentinel(){
+ const listeners=new Set();
+ return {released:false,releases:0,addEventListener(name,fn){if(name==='release')listeners.add(fn);},async release(){this.releases++;this.released=true;for(const fn of listeners)fn();}};
+}
+test('screen lock is held only for visible open player, reacquires after background and releases on close',async()=>{
+ let visible=true,requests=0;const locks=[],timers=new Map();let id=0;
+ const keeper=createScreenKeeper({request:async()=>{requests++;const lock=screenSentinel();locks.push(lock);return lock;},visible:()=>visible,schedule:fn=>{timers.set(++id,fn);return id;},cancel:i=>timers.delete(i)});
+ keeper.refresh();await settle();assert.equal(requests,0);
+ keeper.setActive(true);await settle();assert.equal(keeper.active,true);assert.equal(requests,1);
+ keeper.setActive(true);keeper.refresh();await settle();assert.equal(requests,1,'switching episodes retains the same lock');
+ visible=false;keeper.refresh();await settle();assert.equal(keeper.active,false);assert.equal(locks[0].releases,1);assert.equal(timers.size,0);
+ visible=true;keeper.refresh();await settle();assert.equal(keeper.active,true);assert.equal(requests,2);
+ // If the OS revokes the lock while still visible, retry with a bounded delay.
+ await locks[1].release();assert.equal(keeper.active,false);assert.equal(timers.size,1);
+ const [key,fn]=timers.entries().next().value;timers.delete(key);fn();await settle();assert.equal(requests,3);assert.equal(keeper.active,true);
+ keeper.setActive(false);await settle();assert.equal(keeper.active,false);assert.equal(locks[2].releases,1);assert.equal(timers.size,0);
+});
+test('late wake lock requests are released after closing and denied requests can retry without leaking',async()=>{
+ let resolveRequest;const pending=new Promise(resolve=>resolveRequest=resolve),lock=screenSentinel();
+ const keeper=createScreenKeeper({request:()=>pending});
+ keeper.setActive(true);await settle();keeper.setActive(false);resolveRequest(lock);await settle();assert.equal(lock.releases,1);assert.equal(keeper.active,false);
+ let attempts=0,retry;const second=createScreenKeeper({request:async()=>{if(++attempts===1)throw Error('Denied');return screenSentinel();},schedule:fn=>{retry=fn;return 1;},cancel:()=>{retry=null;}});
+ second.setActive(true);await settle();assert.equal(second.active,false);assert.equal(typeof retry,'function');const run=retry;retry=null;run();await settle();assert.equal(second.active,true);assert.equal(attempts,2);second.setActive(false);await settle();assert.equal(second.active,false);
+});
