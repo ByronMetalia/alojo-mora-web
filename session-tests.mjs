@@ -7,7 +7,7 @@ const folder=(id,name,parents=[])=>({id,name,parents,mimeType:'application/vnd.g
 const files={[root]:dirs.slice(1),[books]:[{id:'BOOK_TEST_FILE_12345',name:'Libro de prueba.pdf',mimeType:'application/pdf'}],[movie]:[],[series]:[],[music]:[]};
 const persisted=new Map(),storage=new Map();let network=[],prompts=[],extra=false,account='TEST_USER_1234',authCalls=0,run=0,nodes;
 const pointer='alojo-remembered-catalog-v2';
-function el(id){if(!nodes.has(id))nodes.set(id,{id,value:'',textContent:'',innerHTML:'',hidden:['appShell','videoPlayer','videoEpisodesPanel','videoEpisodeBackdrop','videoSettingsPanel','videoSettingsBackdrop'].includes(id),open:false,checked:id==='rememberDevice',dataset:{},classList:{toggle(){},add(){},remove(){}},querySelectorAll(){return []},setAttribute(){},removeAttribute(){},addEventListener(){},replaceChildren(){this.innerHTML=''},showModal(){this.open=true},close(){this.open=false}});return nodes.get(id)}
+function el(id){if(!nodes.has(id))nodes.set(id,{id,value:'',textContent:'',innerHTML:'',hidden:['appShell','videoPlayer','videoEpisodesPanel','videoEpisodeBackdrop','videoSettingsPanel','videoSettingsBackdrop','videoIntro'].includes(id),open:false,checked:id==='rememberDevice',dataset:{},classList:{toggle(){},add(){},remove(){}},querySelectorAll(){return []},setAttribute(){},removeAttribute(){},addEventListener(){},replaceChildren(){this.innerHTML=''},showModal(){this.open=true},close(){this.open=false}});return nodes.get(id)}
 function fakeDB(){return {transaction(){const tx={};tx.objectStore=()=>({get:k=>{const req={};queueMicrotask(()=>{req.result=structuredClone(persisted.get(k));req.onsuccess?.()});return req},put:(v,k)=>{persisted.set(k,structuredClone(v));queueMicrotask(()=>tx.oncomplete?.())},openCursor:()=>{const req={},keys=[...persisted.keys()];let i=0;function next(){queueMicrotask(()=>{const k=keys[i++];req.result=k===undefined?null:{key:k,delete(){persisted.delete(k)},continue:next};req.onsuccess?.();if(!req.result)tx.oncomplete?.()})}next();return req}});return tx}}}
 async function boot(chosen='',mockPlayer=false){
  nodes=new Map();globalThis.document={hidden:true,fullscreenElement:null,getElementById:el,querySelector:el,querySelectorAll(){return []},addEventListener(){}};globalThis.window={addEventListener(){},google:null};globalThis.location=new URL('https://test.example/'+(chosen?'#folder='+chosen:''));globalThis.history={replaceState(){}};globalThis.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};globalThis.indexedDB={open(){const req={};queueMicrotask(()=>{req.result=fakeDB();req.onsuccess?.()});return req}};globalThis.isSecureContext=false;
@@ -15,6 +15,7 @@ async function boot(chosen='',mockPlayer=false){
  globalThis.fetch=async raw=>{const u=new URL(raw);network.push(u.pathname);let body={};if(u.pathname.endsWith('/about'))body={user:{permissionId:account,emailAddress:'owner@example.test'}};else if(u.pathname.endsWith('/files')){const id=u.searchParams.get('q').match(/'([^']+)'/)[1];body={files:[...(files[id]||[]),...(extra&&id===movie?[{id:'MOVIE_TEST_FILE_12345',name:'Película de prueba.mp4',mimeType:'video/mp4'}]:[])]}}else if(u.pathname.includes('/drive/v3/files/'))body=dirs.find(x=>x.id===u.pathname.split('/').pop())||{};return new Response(JSON.stringify(body),{headers:{'content-type':'application/json'}})};
  const interval=globalThis.setInterval;globalThis.setInterval=()=>0;try{
  if(mockPlayer){
+   Object.assign(el('videoIntroMedia'),{play(){globalThis.playerEvents.push('intro');return Promise.resolve()},pause(){globalThis.playerEvents.push('intro-stop')},load(){}});
    const code=await readFile(new URL('./app.js',import.meta.url),'utf8');const fake=`
    export {normalizeQuality,normalizeAspect} from '${new URL('./video-player.js',import.meta.url).href}';
    export function primeAudioContext(ctx){globalThis.playerEvents.push('prime');return ctx||{close:async()=>{},state:'running'};}
@@ -48,7 +49,7 @@ test('one episode tap starts playback, overlay list switches episodes and fullsc
  el('seriesSeasonSelect').onchange({target:{value:'2'}});assert.match(el('mediaGrid').innerHTML,/Cuarto/);assert.doesNotMatch(el('mediaGrid').innerHTML,/Segundo/);el('seriesSeasonSelect').onchange({target:{value:'1'}});
  
  el('mediaGrid').onclick({target:{closest:sel=>sel==='[data-play]'?{dataset:{play:e2}}:null}});
- await until(()=>playerEvents.includes('play:'+e2));assert.deepEqual(playerEvents.slice(0,3),['prime','prepare:'+e2,'play:'+e2]);assert.equal(el('videoPlayer').hidden,false);
+ await until(()=>playerEvents.includes('prepare:'+e2));assert.equal(el('videoIntro').hidden,false);assert.deepEqual(playerEvents.slice(0,3),['prime','intro','prepare:'+e2]);assert(!playerEvents.includes('play:'+e2),'episode waits for the intro');el('videoIntroMedia').onended();await until(()=>playerEvents.includes('play:'+e2));assert.equal(el('videoIntro').hidden,true);assert.equal(el('videoPlayer').hidden,false);
  el('videoSettingsBtn').onclick();assert.equal(el('videoSettingsPanel').hidden,false);assert.match(el('videoResolutionInfo').textContent,/1920 × 1080.*\n.*1280 × 720/);assert.match(el('videoTrackSelect').innerHTML,/Español.*Inglés/);
  el('videoQualitySelect').onchange({target:{value:'original'}});assert(playerEvents.includes('quality:original'));assert.match(el('videoResolutionInfo').textContent,/máxima disponible/);assert.equal(storage.get('alojo-video-quality-v1'),'original');
  el('videoAspectSelect').onchange({target:{value:'contain'}});assert.equal(el('videoStage').dataset.fit,'contain');assert.equal(storage.get('alojo-video-aspect-v1'),'contain');
@@ -56,7 +57,19 @@ test('one episode tap starts playback, overlay list switches episodes and fullsc
  el('videoEpisodesBtn').onclick();assert.equal(el('videoEpisodesPanel').hidden,false);assert(el('videoEpisodeList').innerHTML.indexOf('Segundo')<el('videoEpisodeList').innerHTML.indexOf('Tercero'));
  el('videoPlayer').requestFullscreen=async()=>{document.fullscreenElement=el('videoPlayer')};await el('videoFullscreen').onclick();assert.equal(document.fullscreenElement,el('videoPlayer'));
  assert.match(el('videoSeasonSelect').innerHTML,/Temporada 2/);el('videoSeasonSelect').onchange({target:{value:'2'}});assert.match(el('videoEpisodeList').innerHTML,/Cuarto/);assert.doesNotMatch(el('videoEpisodeList').innerHTML,/Segundo/);
- el('videoEpisodeList').onclick({target:{closest:()=>({dataset:{videoEpisode:e4}})}});await until(()=>playerEvents.includes('play:'+e4));assert.equal(el('videoEpisodesPanel').hidden,true);assert.equal(document.fullscreenElement,el('videoPlayer'));assert(playerEvents.includes('dispose:'+e2));assert.equal(el('videoQualitySelect').value,'original');assert.equal(el('videoStage').dataset.fit,'contain');
+ el('videoEpisodeList').onclick({target:{closest:()=>({dataset:{videoEpisode:e4}})}});await until(()=>playerEvents.includes('prepare:'+e4));assert.equal(el('videoIntro').hidden,false);el('videoIntroSkip').onclick();await until(()=>playerEvents.includes('play:'+e4));assert.equal(el('videoIntro').hidden,true);assert.equal(el('videoEpisodesPanel').hidden,true);assert.equal(document.fullscreenElement,el('videoPlayer'));assert(playerEvents.includes('dispose:'+e2));assert.equal(el('videoQualitySelect').value,'original');assert.equal(el('videoStage').dataset.fit,'contain');
  el('videoStage').onclick();assert.equal(el('videoChrome').inert,true);el('videoStage').onclick();assert.equal(el('videoChrome').inert,false);
  document.exitFullscreen=async()=>{document.fullscreenElement=null;};el('videoClose').onclick();assert.equal(el('videoPlayer').hidden,true);assert.equal(el('appShell').inert,false);assert.equal(el('seriesSeasonSelect').value,'2');assert.match(el('mediaGrid').innerHTML,/Cuarto/);el('seriesBack').onclick();assert.equal(el('seriesDetail').hidden,true);assert.match(el('mediaGrid').innerHTML,/data-series=/);
+ // Close while a different episode's intro is playing; no late playback and no overlay survives.
+ el('mediaGrid').onclick({target:{closest:sel=>sel==='[data-play]'?{dataset:{play:e3}}:null}});
+ await until(()=>playerEvents.includes('prepare:'+e3));assert.equal(el('videoIntro').hidden,false);
+ el('videoIntroClose').onclick();await new Promise(r=>setTimeout(r,20));assert.equal(el('videoPlayer').hidden,true);assert.equal(el('videoIntro').hidden,true);assert(!playerEvents.includes('play:'+e3));
+ // If the intro is unavailable, the actual episode must still play.
+ el('videoIntroMedia').play=()=>Promise.reject(Error('Intro not available'));
+ el('mediaGrid').onclick({target:{closest:sel=>sel==='[data-play]'?{dataset:{play:e3}}:null}});
+ await until(()=>playerEvents.includes('play:'+e3));assert.equal(el('videoIntro').hidden,true);el('videoClose').onclick();
+ // A resumed episode must not replay the intro.
+ const introCount=playerEvents.filter(v=>v==='intro').length,playCount=playerEvents.filter(v=>v==='play:'+e4).length;el('videoIntroMedia').play=()=>{playerEvents.push('intro');return Promise.resolve()};
+ el('mediaGrid').onclick({target:{closest:sel=>sel==='[data-play]'?{dataset:{play:e4}}:null}});
+ await until(()=>playerEvents.filter(v=>v==='play:'+e4).length===playCount+1);assert.equal(playerEvents.filter(v=>v==='intro').length,introCount);assert.equal(el('videoIntro').hidden,true);el('videoClose').onclick();
 });

@@ -162,3 +162,12 @@ body.cinema-open{overflow:hidden}
  .show-meta-line{font-size:12px}.show-summary{font-size:13px;-webkit-line-clamp:3}
  .series-hero:after{background:linear-gradient(180deg,#10181160,#101811ed 72%)}
 }
+
+/* Original branding animation and optional, interruptible studio intro. */
+.brand-logo,.mobile-brand img,.login-logo{object-fit:contain;background:transparent}
+.cinema-intro{position:absolute;inset:0;z-index:5;background:#000;isolation:isolate}
+.cinema-intro video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.cinema-intro-close,.cinema-intro-skip{position:absolute;z-index:1;background:#121212bb;color:#fff;border:1px solid #ffffff30;backdrop-filter:blur(10px)}
+.cinema-intro-close{top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left))}
+.cinema-intro-skip{bottom:max(22px,env(safe-area-inset-bottom));right:max(20px,env(safe-area-inset-right));padding:12px 17px}
+.cinema.is-intro .cinema-chrome{visibility:hidden;pointer-events:none}

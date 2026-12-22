@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <defs>
+    <linearGradient id="bodyGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0b28ff" />
+      <stop offset="50%" stop-color="#4e12ff" />
+      <stop offset="100%" stop-color="#8b00ff" />
+    </linearGradient>
+
+    <linearGradient id="stripeGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7c96ff" />
+      <stop offset="50%" stop-color="#9e7bff" />
+      <stop offset="100%" stop-color="#c380ff" />
+    </linearGradient>
+
+    <clipPath id="bodyClip">
+      <polygon points="88,200 302,165 282,340 108,348" />
+    </clipPath>
+
+    <clipPath id="lidClip">
+      <polygon points="88,200 296,162 292,130 82,168" />
+    </clipPath>
+
+    <style>
+      .lid-group {
+        transform-origin: 88px 200px;
+        animation: clapCycle 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
+      @keyframes clapCycle {
+        0%, 10%   { transform: rotate(0deg); }
+        22%, 62%  { transform: rotate(-30deg); }
+        72%       { transform: rotate(2deg); }
+        76%, 100% { transform: rotate(0deg); }
+      }
+
+      .eyes-blink {
+        transform-origin: 196px 266px;
+        animation: blinkCycle 3.6s ease-in-out infinite;
+      }
+
+      @keyframes blinkCycle {
+        0%, 16%, 22%, 52%, 58%, 100% { transform: scaleY(1); }
+        19%, 55%                     { transform: scaleY(0.08); }
+      }
+
+      .pupils {
+        animation: lookCycle 3.6s ease-in-out infinite;
+      }
+
+      @keyframes lookCycle {
+        0%, 12%   { transform: translate(0px, 0px); }
+        25%, 38%  { transform: translate(-7px, -4px); }
+        46%, 60%  { transform: translate(6px, -3px); }
+        70%, 100% { transform: translate(0px, 0px); }
+      }
+    </style>
+  </defs>
+
+  <g class="lid-group">
+    <g clip-path="url(#lidClip)">
+      <rect x="60" y="110" width="260" height="110" fill="url(#bodyGrad)" />
+      <polygon points="88,165 118,160 108,210 78,210" fill="url(#stripeGrad)" />
+      <polygon points="148,154 178,149 168,200 138,200" fill="url(#stripeGrad)" />
+      <polygon points="208,143 238,138 228,190 198,190" fill="url(#stripeGrad)" />
+      <polygon points="268,132 298,127 288,180 258,180" fill="url(#stripeGrad)" />
+    </g>
+  </g>
+
+  <g clip-path="url(#bodyClip)">
+    <rect x="70" y="150" width="250" height="215" fill="url(#bodyGrad)" />
+    <polygon points="118,182 146,177 138,216 110,221" fill="url(#stripeGrad)" />
+    <polygon points="178,172 206,167 198,206 170,211" fill="url(#stripeGrad)" />
+    <polygon points="238,162 266,157 258,196 230,201" fill="url(#stripeGrad)" />
+  </g>
+
+  <g class="eyes-blink">
+    <ellipse cx="152" cy="272" rx="43" ry="33" transform="rotate(-12 152 272)" fill="#ffffff" />
+    <ellipse cx="236" cy="260" rx="42" ry="32" transform="rotate(-8 236 260)" fill="#ffffff" />
+    <g class="pupils">
+      <circle cx="177" cy="273" r="8.5" fill="#091534" />
+      <circle cx="211" cy="266" r="8.5" fill="#091534" />
+    </g>
+  </g>
+</svg>
