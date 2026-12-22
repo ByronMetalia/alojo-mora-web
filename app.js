@@ -1,6 +1,6 @@
 import {GOOGLE_CLIENT_ID} from './config.js';
 import {scope,norm,esc,validId,folderId,scanCollection,SECTIONS,previewCount,matchScore,safeCover,similarity,episodeInfo,groupEpisodes,compareEpisodes} from './library.js';
-import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail} from './video-player.js';
+import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail} from './video-player.js?v=20261222-player2';
 const $=id=>document.getElementById(id);
 const colors=[['#314f45','#f7e8b4'],['#9a4942','#fff0cc'],['#d9c991','#2c382d'],['#4c5575','#f5efde'],['#694467','#f5e6cf'],['#2b6c70','#e7ecd4'],['#a2673f','#fff0cf'],['#34434c','#d8dec5']];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));

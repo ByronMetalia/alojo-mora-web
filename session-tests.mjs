@@ -20,7 +20,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false;const update=()=>opts.onUpdate({duration:100,position:2,playing,loading:false});opts.onTracks([], -1);update();return {get duration(){return 100},get position(){return 2},get playing(){return playing},setVolume(){},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectAudio(){}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./video-player.js'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js'","'"+new URL('./library.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./video-player.js?v=20261222-player2'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js'","'"+new URL('./library.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
