@@ -1,6 +1,6 @@
 {
   "id": "./", "name": "ALOJO MORA", "short_name": "ALOJO MORA",
-  "description": "Biblioteca personal conectada a Google Drive",
+  "description": "Colección personal de libros, películas, series y música conectada a Google Drive",
   "start_url": "./", "scope": "./", "display": "standalone", "lang": "es",
   "theme_color": "#101411", "background_color": "#101411",
   "icons": [

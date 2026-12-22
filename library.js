@@ -33,10 +33,39 @@ export function similarity(a,b){const clean=s=>norm(s).replace(/^(el|la|las|los|
 export function matchScore(wanted,candidate){const t=similarity(wanted.title,candidate.title),known=wanted.author&&wanted.author!=='Autor por confirmar';const a=known?similarity(wanted.author,candidate.author):0.75;if(t<.83||known&&a<.45||!known&&t<.97)return -1;return t*.78+a*.22}
 export function previewCount(total){return Math.max(0,Math.min(4,Math.floor(Number(total)||0)))}
 export function safeCover(raw){try{const u=new URL(raw);if(u.protocol==='http:')u.protocol='https:';return u.protocol==='https:'&&['books.google.com','books.googleusercontent.com','covers.openlibrary.org'].includes(u.hostname)?u.href:''}catch{return ''}}
-export async function scanFolder(root,request,onProgress=()=>{}){
+// The private parent and child IDs are discovered after Google authorization; never shipped in the app.
+export const SECTIONS=Object.freeze({books:'Libros',movies:'Películas',series:'Series',music:'Música'});
+export function sectionFor(name){return Object.keys(SECTIONS).find(k=>norm(SECTIONS[k])===norm(name))||''}
+const videoExt=/\.(mp4|m4v|mkv|avi|mov|webm|wmv|mpeg|mpg|ts|m2ts|3gp|flv)$/i;
+const audioExt=/\.(mp3|m4a|aac|flac|wav|ogg|oga|opus|aiff|aif|wma|alac|m4b|amr)$/i;
+export function mediaFormat(f,kind){const name=String(f.name||''),mime=String(f.mimeType||'');
+ if(kind==='books')return formatOf(f);
+ if(!((kind==='music'&&(mime.startsWith('audio/')||audioExt.test(name)))||((kind==='movies'||kind==='series')&&(mime.startsWith('video/')||videoExt.test(name)))))return '';
+ return (name.match(/\.([a-z0-9]{2,5})$/i)?.[1]||mime.split('/')[1]||'archivo').toUpperCase();
+}
+export function safeDriveThumbnail(raw){try{const u=new URL(raw);return u.protocol==='https:'&&(/^lh[0-9]+\.googleusercontent\.com$/.test(u.hostname)||u.hostname==='drive.google.com')?u.href:''}catch{return ''}}
+export function classifyMedia(f,path,kind){return {id:f.id,kind,title:String(f.name||'').replace(/\.[a-z0-9]{2,5}$/i,'').replace(/_/g,' ').trim(),fileName:f.name,format:mediaFormat(f,kind),folder:path.join(' / '),group:path[0]||'Sin carpeta',size:Number(f.size)||0,modifiedTime:f.modifiedTime||'',description:String(f.description||'').slice(0,1800),durationMs:Number(f.videoMediaMetadata?.durationMillis)||0,thumbnail:safeDriveThumbnail(f.thumbnailLink)};}
+async function listChildren(id,request){let out=[],pageToken;do{const r=await request('files',{q:"'"+id+"' in parents and trashed = false",fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,description,thumbnailLink,videoMediaMetadata(durationMillis))',pageSize:'1000',supportsAllDrives:'true',includeItemsFromAllDrives:'true',...(pageToken?{pageToken}:{})});out.push(...(r.files||[]).filter(f=>validId(f.id)));pageToken=r.nextPageToken;}while(pageToken);return out;}
+export async function scanFolder(root,request,onProgress=()=>{},kind='books'){
  if(!validId(root))throw Error('Carpeta inválida.');const base=await request('files/'+root,{fields:'id,mimeType'});if(base.mimeType!==FOLDER_MIME)throw Error('El enlace no corresponde a una carpeta de Drive.');
  let queue=[{id:root,path:[]}],seen=new Set(),files=new Map(),count=0;
- async function browse(node){if(seen.has(node.id))return;seen.add(node.id);let pageToken;do{const r=await request('files',{q:"'"+node.id+"' in parents and trashed = false",fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime)',pageSize:'1000',supportsAllDrives:'true',includeItemsFromAllDrives:'true',...(pageToken?{pageToken}:{})});for(const f of r.files||[]){if(!validId(f.id))continue;if(f.mimeType===FOLDER_MIME)queue.push({id:f.id,path:[...node.path,f.name]});else if(formatOf(f))files.set(f.id,classify(f,node.path));}pageToken=r.nextPageToken;}while(pageToken);onProgress(++count,files.size);}
+ async function browse(node){if(seen.has(node.id))return;seen.add(node.id);for(const f of await listChildren(node.id,request)){if(f.mimeType===FOLDER_MIME)queue.push({id:f.id,path:[...node.path,f.name]});else if(mediaFormat(f,kind))files.set(f.id,kind==='books'?classify(f,node.path):classifyMedia(f,node.path,kind));}onProgress(++count,files.size);}
  while(queue.length){const batch=queue.splice(0,4);await Promise.all(batch.map(browse));}
  return [...files.values()];
+}
+export async function resolveCollection(chosen,request){
+ if(!validId(chosen))throw Error('Carpeta inválida.');
+ let base=await request('files/'+chosen,{fields:'id,name,mimeType,parents'});
+ if(base.mimeType!==FOLDER_MIME)throw Error('El enlace no corresponde a una carpeta de Drive.');
+ // Migrate old Libros links only if their immediate parent really is Media and can be read.
+ if(sectionFor(base.name)&&validId(base.parents?.[0])){try{const parent=await request('files/'+base.parents[0],{fields:'id,name,mimeType'});if(parent.mimeType===FOLDER_MIME&&norm(parent.name)==='media'){chosen=base.parents[0];base=parent;}}catch{/* A guest with access only to Libros can continue using that folder. */}}
+ return {id:chosen,isMedia:norm(base.name)==='media',kind:sectionFor(base.name)||'books'};
+}
+export async function scanCollection(root,request,onProgress=()=>{}){
+ const resolved=await resolveCollection(root,request), sections={books:[],movies:[],series:[],music:[]},folders={books:[],movies:[],series:[],music:[]};
+ if(resolved.isMedia){for(const f of await listChildren(resolved.id,request)){const k=sectionFor(f.name);if(k&&f.mimeType===FOLDER_MIME)folders[k].push(f.id);}}
+ else folders[resolved.kind].push(resolved.id);
+ let scanned=0,total=0;
+ for(const k of Object.keys(SECTIONS)){const unique=new Map();for(const id of folders[k]){let seenCount=0,seenFiles=0;const list=await scanFolder(id,request,(count,files)=>{scanned+=count-seenCount;total+=files-seenFiles;seenCount=count;seenFiles=files;onProgress(scanned,total);},k);for(const f of list)unique.set(f.id,f);}sections[k]=[...unique.values()];}
+ return {...resolved,sections,folders};
 }
