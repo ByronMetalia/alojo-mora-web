@@ -1,11 +1,32 @@
 {
-  "id": "./", "name": "ALOJO MORA", "short_name": "ALOJO MORA",
+  "id": "./",
+  "name": "ALOJO MORA",
+  "short_name": "ALOJO MORA",
   "description": "Colección personal de libros, películas, series y música conectada a Google Drive",
-  "start_url": "./", "scope": "./", "display": "standalone", "lang": "es",
-  "theme_color": "#101411", "background_color": "#101411",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "lang": "es",
+  "theme_color": "#f7f8fc",
+  "background_color": "#f7f8fc",
   "icons": [
-    {"src":"./icon-192.png?v=20261222-brand1","sizes":"192x192","type":"image/png","purpose":"any"},
-    {"src":"./icon-512.png?v=20261222-brand1","sizes":"512x512","type":"image/png","purpose":"any"},
-    {"src":"./icon-maskable.png?v=20261222-brand1","sizes":"512x512","type":"image/png","purpose":"maskable"}
+    {
+      "src": "./icon-192.png?v=20261222-clean1",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png?v=20261222-clean1",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-maskable.png?v=20261222-clean1",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }
