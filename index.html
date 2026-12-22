@@ -2,8 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://books.google.com https://books.googleusercontent.com https://covers.openlibrary.org https://*.googleusercontent.com https://drive.google.com; connect-src 'self' https://accounts.google.com https://www.googleapis.com https://openlibrary.org https://books.google.com https://covers.openlibrary.org; frame-src https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com"><meta name="theme-color" content="#111411"><meta name="description" content="Tu biblioteca personal, organizada y conectada a Google Drive.">
-<meta name="application-name" content="ALOJO MORA"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="ALOJO MORA"><link rel="manifest" href="./manifest.webmanifest" ><link rel="icon" type="image/png" href="./icon-192.png"><link rel="apple-touch-icon" href="./icon-192.png"><title>ALOJO MORA</title><link rel="stylesheet" href="./style.css?v=20261222-player2">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://books.google.com https://books.googleusercontent.com https://covers.openlibrary.org https://*.googleusercontent.com https://drive.google.com https://static.tvmaze.com https://images.tvmaze.com; connect-src 'self' https://accounts.google.com https://www.googleapis.com https://openlibrary.org https://books.google.com https://covers.openlibrary.org https://api.tvmaze.com https://es.wikipedia.org https://www.wikidata.org; frame-src https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com"><meta name="theme-color" content="#111411"><meta name="description" content="Tu biblioteca personal, organizada y conectada a Google Drive.">
+<meta name="application-name" content="ALOJO MORA"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="ALOJO MORA"><link rel="manifest" href="./manifest.webmanifest" ><link rel="icon" type="image/png" href="./icon-192.png"><link rel="apple-touch-icon" href="./icon-192.png"><title>ALOJO MORA</title><link rel="stylesheet" href="./style.css?v=20261222-series3">
 </head>
 <body>
 <section id="login" class="login-screen">
@@ -41,8 +41,13 @@
       <button type="button" data-section="music" class="media-tab" aria-pressed="false"><span class="media-tab-icon">♫</span><span>Música<small id="count-music">0</small></span></button>
     </div>
     <section id="mediaPanel" class="media-panel" hidden>
-      <div class="media-heading"><div><h1 id="mediaHeading"></h1><p id="mediaSubtitle"></p></div><label class="media-favorites"><input type="checkbox" id="mediaFavorites"> Favoritos</label></div>
-      <div class="media-toolbar"><label>Carpeta<select id="mediaGroup"><option value="">Todas</option></select></label><label id="mediaSortLabel">Orden<select id="mediaSort"><option value="title">Título A–Z</option><option value="recent">Más recientes</option><option value="size">Mayor tamaño</option></select></label></div>
+      <div class="media-heading"><div><h1 id="mediaHeading"></h1><p id="mediaSubtitle"></p></div><label id="mediaFavoritesLabel" class="media-favorites"><input type="checkbox" id="mediaFavorites"> Favoritos</label></div>
+      <div id="mediaToolbar" class="media-toolbar"><label>Carpeta<select id="mediaGroup"><option value="">Todas</option></select></label><label id="mediaSortLabel">Orden<select id="mediaSort"><option value="title">Título A–Z</option><option value="recent">Más recientes</option><option value="size">Mayor tamaño</option></select></label></div>
+      <div id="seriesDetail" class="series-detail" hidden>
+        <button id="seriesBack" class="series-back" type="button">‹ Todas las series</button>
+        <div id="seriesHero" class="series-hero"></div>
+        <div class="series-season-bar"><label for="seriesSeasonSelect">Temporada</label><select id="seriesSeasonSelect" aria-label="Seleccionar temporada"></select></div>
+      </div>
       <div class="result-line"><span id="mediaResult" role="status"></span><span id="mediaSync"></span></div>
       <div id="mediaGrid" class="media-grid" aria-live="polite"></div>
       <div id="mediaEmpty" class="empty" hidden><h3 id="mediaEmptyTitle"></h3><p id="mediaEmptyText"></p><button id="mediaReset" class="outline" hidden>Limpiar filtros</button><a id="mediaFolderLink" class="outline" target="_blank" rel="noopener noreferrer" hidden>Abrir carpeta en Drive</a></div>
@@ -78,9 +83,9 @@
       <button id="videoEpisodesBtn" class="cinema-label-button" aria-expanded="false" aria-controls="videoEpisodesPanel"><span aria-hidden="true">☷</span> Episodios</button>
     </header>
     <div class="cinema-center">
-      <button id="videoBack" class="cinema-icon cinema-jump" aria-label="Retroceder diez segundos"><span aria-hidden="true">↶</span><small>10</small></button>
+      <button id="videoBack" class="cinema-icon cinema-jump" aria-label="Retroceder diez segundos"><span class="jump-ring jump-back" aria-hidden="true"></span><small aria-hidden="true">10</small></button>
       <button id="videoPlay" class="cinema-play" aria-label="Reproducir">▶</button>
-      <button id="videoForward" class="cinema-icon cinema-jump" aria-label="Avanzar diez segundos"><span aria-hidden="true">↷</span><small>10</small></button>
+      <button id="videoForward" class="cinema-icon cinema-jump" aria-label="Avanzar diez segundos"><span class="jump-ring jump-forward" aria-hidden="true"></span><small aria-hidden="true">10</small></button>
     </div>
     <footer class="cinema-bottom">
       <div class="cinema-progress"><input id="videoSeek" type="range" min="0" max="1" step=".1" value="0" aria-label="Posición de reproducción"><span id="videoTime">00:00 / —</span></div>
@@ -95,11 +100,11 @@
   <div id="videoEpisodeBackdrop" class="cinema-backdrop" hidden></div>
   <aside id="videoEpisodesPanel" class="cinema-episodes" aria-label="Lista de episodios" hidden>
     <header><div><strong>Episodios</strong><small id="videoEpisodesSeries"></small></div><button id="videoEpisodesClose" class="cinema-icon" aria-label="Cerrar lista de episodios">×</button></header>
-    <div id="videoEpisodeList" class="cinema-episode-list"></div>
+    <label class="cinema-season-picker"><span>Temporada</span><select id="videoSeasonSelect" aria-label="Elegir temporada de episodios"></select></label><div id="videoEpisodeList" class="cinema-episode-list"></div>
   </aside>
 </section>
 <dialog id="manage" class="dialog compact"><div class="dialog-bar"><span>Gestionar biblioteca</span><button class="icon-btn close" data-close="manage" aria-label="Cerrar">×</button></div><div class="manage-body"><h2>Tu catálogo</h2><p id="manageStatus"></p><button class="primary" id="syncBtn">Actualizar desde Drive</button><label class="remember-row"><input type="checkbox" id="manageRemember"><span>Recordar catálogo en este dispositivo<small>Al desactivarlo, se elimina la copia recordada.</small></span></label><button class="outline" id="clearCacheBtn">Borrar portadas y fichas guardadas</button><label for="inviteScope">Enlace para compartir<select id="inviteScope"><option value="">Carpeta conectada</option></select></label><button class="outline" id="copyInviteBtn">Copiar enlace de acceso</button><button class="outline" id="switchAccountBtn">Cambiar de cuenta</button><button class="outline" id="disconnectBtn">Cerrar sesión y olvidar dispositivo</button><p class="notice">Sube archivos a las carpetas de Media; se detectarán al actualizar, o cada cinco minutos mientras esté conectada y abierta. Las fichas y portadas se guardan de forma local en este dispositivo.</p><p class="detail-note">Para invitar a alguien: autoriza su cuenta en Google Cloud (usuarios de prueba), comparte Media o una subcarpeta como lector en Drive y envíale el enlace. Copiar el enlace no otorga acceso.</p></div></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="https://accounts.google.com/gsi/client" async defer></script><script src="./vendor/jszip.min.js" defer></script><script type="module" src="./app.js?v=20261222-player2"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script><script src="./vendor/jszip.min.js" defer></script><script type="module" src="./app.js?v=20261222-series3"></script>
 </body>
 </html>

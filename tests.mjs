@@ -44,3 +44,27 @@ test('thumbnail source has a strict byte and request budget and never retries',a
  let calls=0;const source=driveRangeSource({id:'EXAMPLE_VIDEO_FILE_1234',size:100,maxBytes:8,maxRequests:1,getToken:()=> 'test',fetcher:async()=>{calls++;return new Response(new Uint8Array(4),{status:206});}});
  await new Response(source.read(0,4)).arrayBuffer();await assert.rejects(()=>new Response(source.read(4,8)).arrayBuffer(),/Límite de solicitudes/);await assert.rejects(()=>new Response(source.read(8,12)).arrayBuffer(),/Límite de datos/);assert.equal(calls,1);source.dispose();
 });
+
+import {seriesIdentity,exactShowMatches,safeSeriesImage,fetchSeriesMetadata} from './series-metadata.js';
+test('series names normalize folder suffixes and years, reject similar but wrong metadata',()=>{
+ assert.deepEqual(seriesIdentity('Serie de ejemplo (2004) Completa'),{name:'Serie de ejemplo',year:2004});
+ assert.deepEqual(exactShowMatches([{show:{name:'Serie de ejemplo',premiered:'2011-01-01'}},{show:{name:'Serie de ejemplo',premiered:'2004-01-01'}}],'Serie de ejemplo',2004).map(x=>x.premiered),['2004-01-01']);
+ assert.equal(safeSeriesImage('https://example.com/private.jpg'),'');
+});
+test('localized show names resolve by public Wikipedia and Wikidata IMDb identity, no Drive credentials',async()=>{
+ const urls=[],fakeShow={id:987,name:'Example television',premiered:'2004-03-03',image:{medium:'https://static.tvmaze.com/uploads/images/medium_portrait/sample.jpg'},url:'https://www.tvmaze.com/shows/987/example-television',summary:'<p>English synopsis</p>'};
+ const result=await fetchSeriesMetadata('Serie de ejemplo (2004) Completa',{fetcher:async(raw,options)=>{const u=new URL(raw);urls.push(u.href);assert.equal(options.credentials,'omit');assert.equal(options.referrerPolicy,'no-referrer');assert.equal(options.headers,undefined);let b;
+  if(u.hostname==='api.tvmaze.com'&&u.pathname==='/search/shows')b=[];
+  else if(u.hostname==='es.wikipedia.org'&&u.searchParams.get('list')==='search')b={query:{search:[{pageid:123,title:'Example television',snippet:'<span>Serie de ejemplo</span> en Hispanoamérica'}]}};
+  else if(u.hostname==='es.wikipedia.org')b={query:{pages:{123:{pageid:123,title:'Example television',pageprops:{wikibase_item:'Q123'},extract:'Example television, conocida como Serie de ejemplo, es una serie australiana.'}}}};
+  else if(u.hostname==='www.wikidata.org')b={entities:{Q123:{claims:{P345:[{mainsnak:{datavalue:{value:'tt1234567'}}}]},labels:{es:{value:'Example television'}}}}};
+  else if(u.pathname==='/lookup/shows'){assert.equal(u.searchParams.get('imdb'),'tt1234567');b=fakeShow;}
+  else if(u.pathname==='/shows/987/images')b=[{type:'background',resolutions:{original:{url:'https://static.tvmaze.com/uploads/images/original_untouched/sample.jpg'}}}];
+  else throw Error('Unexpected '+u.href);return Response.json(b);
+ }});
+ assert.equal(result.id,987);assert.equal(result.summaryLanguage,'es');assert.equal(result.poster,fakeShow.image.medium);assert.equal(result.backdrop,'https://static.tvmaze.com/uploads/images/original_untouched/sample.jpg');assert.equal(urls.length,6);
+});
+test('no guessed show cover when exact title or year does not match',async()=>{
+ const result=await fetchSeriesMetadata('Serie de ejemplo (2004)',{fetcher:async(raw)=>{const u=new URL(raw);return Response.json(u.hostname==='api.tvmaze.com'?[{show:{id:8,name:'Serie de ejemplo',premiered:'2010-01-01'}}]:{query:{search:[]}});}});
+ assert.equal(result,null);
+});

@@ -92,3 +92,61 @@ body.cinema-open{overflow:hidden}
 @media(max-width:600px){.cinema-top{padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) 32px max(10px,env(safe-area-inset-left));gap:7px}.cinema-top .cinema-label-button{font-size:12px;padding:8px;gap:5px}.cinema-play{width:64px;height:64px;font-size:27px}.cinema-bottom{padding:32px max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));gap:5px}.cinema-actions,.cinema-actions-left,.cinema-actions-right{gap:3px}.cinema-actions-left .cinema-label-button{min-width:36px;padding:6px;font-size:12px}.cinema-actions-right #videoVolume{display:none}.cinema-track span{display:none}.cinema-track{max-width:98px}.cinema-status-line{font-size:10px}.cinema-progress span{font-size:11px}.cinema-episodes{width:min(370px,100%)}}
 @media(orientation:landscape) and (max-height:520px){.cinema-top{padding-top:max(4px,env(safe-area-inset-top));padding-bottom:22px}.cinema-bottom{padding-top:20px;padding-bottom:max(5px,env(safe-area-inset-bottom));gap:3px}.cinema-center{gap:35px}.cinema-play{height:56px;width:56px;font-size:24px}.cinema-jump{height:48px;width:48px}.cinema-progress input{height:18px}.cinema-icon,.cinema-label-button{min-height:38px;min-width:40px}.cinema-icon{font-size:24px}}
 @media(prefers-reduced-motion:reduce){.cinema-chrome{transition:none}}
+
+/* Show library: one poster per series; episode rows live inside the chosen season. */
+.show-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,210px));gap:22px 17px;align-items:start}
+.show-card{min-width:0}
+.show-open{display:block;background:none;color:inherit;border:none;cursor:pointer;padding:0;text-align:left;width:100%}
+.show-poster{position:relative;aspect-ratio:2/3;overflow:hidden;border-radius:13px;border:1px solid #e6efdf1c;background:radial-gradient(ellipse at 25% 10%,#ffffff28,transparent 50%),linear-gradient(145deg,var(--poster-bg,#364c3f),#141b16);color:var(--poster-fg,#e9efe5);box-shadow:0 10px 26px #0003;isolation:isolate}
+.show-poster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.show-poster-fallback{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:17px;gap:10px}
+.show-poster-fallback>span{font-size:42px;opacity:.55}
+.show-poster-fallback strong{font-size:21px;line-height:1.12;overflow-wrap:anywhere}
+.show-open:hover .show-poster{border-color:#d1c38e;box-shadow:0 8px 30px #0008}
+.show-card-text{display:flex;flex-direction:column;gap:4px;padding:10px 2px}
+.show-card-text strong{font-size:15px;line-height:1.3;overflow-wrap:anywhere}
+.show-card-text small{font-size:12px;color:var(--muted)}
+.series-detail{display:flex;flex-direction:column;gap:16px;margin-bottom:14px}
+.series-back{align-self:flex-start;font-size:13px;font-weight:650;background:none;color:#cbd7c8;border:0;padding:6px 0;cursor:pointer}
+.series-back:hover{color:var(--gold2)}
+.series-hero{position:relative;isolation:isolate;overflow:hidden;border:1px solid #ffffff20;border-radius:18px;min-height:300px;background:radial-gradient(ellipse at 85% 5%,#55715c 0%,#1b2c22 52%,#131a16 100%)}
+.show-hero-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;opacity:.63}
+.show-hero-blur{filter:blur(22px);transform:scale(1.22);opacity:.55}
+.series-hero:after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#101811b0 0%,#101811e0 63%,#101811b0 100%);pointer-events:none}
+.show-hero-content{position:relative;display:grid;grid-template-columns:minmax(135px,195px) minmax(0,1fr);align-items:center;gap:clamp(20px,4vw,42px);padding:clamp(21px,4vw,36px)}
+.show-hero-content .show-poster{width:100%;max-width:235px;justify-self:center;box-shadow:0 16px 40px #0009}
+.show-hero-copy{min-width:0;color:#fff}
+.show-hero-copy h2{font-size:clamp(27px,4.25vw,49px);font-weight:790;letter-spacing:-.038em;line-height:1.07;margin:0 0 12px;overflow-wrap:anywhere}
+.show-meta-line{font-size:13px;color:#d4dace;margin:0 0 14px;line-height:1.6}
+.show-summary{font-size:14px;color:#e1e5dc;line-height:1.6;max-width:660px;margin:0 0 17px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.show-summary small{opacity:.78;font-size:11px}
+.show-source{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:11px;color:#bccbbe}
+.show-source a{text-decoration:underline;text-underline-offset:3px}
+.show-source .text-btn{font-size:12px;padding:6px 0;color:#e5d5a3}
+.series-season-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid #8faaa030;padding:4px 0 12px}
+.series-season-bar label{font-size:15px;font-weight:700;color:#ebeee6}
+.series-season-bar select,.cinema-season-picker select{min-width:0;max-width:75%;padding:11px 13px;background:#1b2920;border:1px solid #4a5f4f;border-radius:9px;color:#f0f3eb;font-size:14px;font-weight:650}
+.series-episodes{display:block}.series-episodes .episode-list{width:100%}.series-episodes .episode-row:first-child{border-top:0}
+.cinema-season-picker{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 20px;color:#cbd6c7;font-size:12px}
+.cinema-season-picker select{flex:1;max-width:100%;padding:9px;font-size:13px}
+/* Keep numbers geometrically centered in the circular arrow instead of superimposing a font glyph. */
+.cinema-jump{display:grid;place-items:center;position:relative;isolation:isolate}
+.cinema-jump .jump-ring{position:absolute;width:35px;height:35px;left:50%;top:50%;transform:translate(-50%,-50%);border:2.5px solid currentColor;border-top-color:transparent;border-radius:50%;pointer-events:none}
+.jump-ring:after{content:"";position:absolute;top:-3px;width:0;height:0;border-top:6px solid transparent;border-bottom:6px solid transparent}
+.jump-back:after{left:-3px;border-right:8px solid currentColor;transform:rotate(37deg)}
+.jump-forward:after{right:-3px;border-left:8px solid currentColor;transform:rotate(-37deg)}
+.cinema-jump small{position:relative;inset:auto;font-variant-numeric:tabular-nums;font-size:14px;font-weight:750;line-height:1;text-align:center;pointer-events:none}
+#videoPlayer .cinema-bottom{width:100%;max-width:none;min-width:0;align-self:stretch;justify-content:stretch;grid-template-columns:minmax(0,1fr);margin:0;border:0;flex-wrap:nowrap}
+#videoPlayer .cinema-progress{width:100%;min-width:0;grid-template-columns:minmax(0,1fr);gap:0}
+#videoPlayer #videoSeek{display:block;width:100%;min-width:0;max-width:none;box-sizing:border-box;justify-self:stretch;margin:0}
+#videoPlayer #videoTime{justify-self:end}
+@media(max-width:600px){.show-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}.show-poster-fallback strong{font-size:18px}.series-hero{min-height:0}.show-hero-content{grid-template-columns:minmax(112px,145px) minmax(0,1fr);gap:15px;padding:18px 13px;align-items:center}.show-hero-content .show-poster{max-width:145px}.show-hero-copy h2{font-size:clamp(22px,6vw,30px);margin-bottom:8px}.show-meta-line{font-size:11px;margin-bottom:8px}.show-summary{font-size:12px;-webkit-line-clamp:3;margin-bottom:9px;line-height:1.5}.show-source{font-size:10px;gap:6px}.show-source .text-btn{font-size:11px}.series-season-bar select{font-size:13px;padding:10px}.cinema-season-picker{padding:9px 14px}}
+@media(max-width:360px){.show-hero-content{grid-template-columns:105px minmax(0,1fr);gap:11px}.show-hero-copy h2{font-size:21px}}
+@media(orientation:landscape) and (max-height:520px){#videoPlayer .cinema-bottom{padding-top:13px;padding-bottom:max(5px,env(safe-area-inset-bottom));gap:2px}.cinema-jump .jump-ring{width:32px;height:32px}.cinema-jump small{font-size:13px}.cinema-season-picker{padding:5px 14px}}
+@media(max-width:600px){
+ .show-hero-content{grid-template-columns:minmax(0,1fr);gap:18px;padding:22px 19px 20px;align-items:start}
+ .show-hero-content .show-poster{width:min(52vw,190px);max-width:none;justify-self:center}
+ .show-hero-copy h2{font-size:clamp(25px,7vw,34px);margin:0 0 8px}
+ .show-meta-line{font-size:12px}.show-summary{font-size:13px;-webkit-line-clamp:3}
+ .series-hero:after{background:linear-gradient(180deg,#10181160,#101811ed 72%)}
+}

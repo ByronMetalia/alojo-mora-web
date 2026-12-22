@@ -20,7 +20,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false;const update=()=>opts.onUpdate({duration:100,position:2,playing,loading:false});opts.onTracks([], -1);update();return {get duration(){return 100},get position(){return 2},get playing(){return playing},setVolume(){},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectAudio(){}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./video-player.js?v=20261222-player2'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js'","'"+new URL('./library.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./video-player.js?v=20261222-player2'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -37,15 +37,21 @@ test('remembered catalog opens without Google or scan; reconnect uses account hi
 
 test('one episode tap starts playback, overlay list switches episodes and fullscreen stays on the same player',async()=>{
  storage.clear();persisted.clear();globalThis.playerEvents=[];
- const e2='SERIES_TEST_EPISODE_002',e3='SERIES_TEST_EPISODE_003';
- files[series]=[{id:e3,name:'1x03 Tercero.mkv',mimeType:'application/octet-stream',size:'1024'},{id:e2,name:'1x02 Segundo.mkv',mimeType:'application/octet-stream',size:'1024'}];
+ const e2='SERIES_TEST_EPISODE_002',e3='SERIES_TEST_EPISODE_003',e4='SERIES_TEST_EPISODE_004',showFolder='SHOW_TEST_FOLDER_123456';
+ dirs.push(folder(showFolder,'Serie de ejemplo (2004) Completa',[series]));
+ files[series]=[folder(showFolder,'Serie de ejemplo (2004) Completa',[series])];files[showFolder]=[{id:e4,name:'2x01 Cuarto.mkv',mimeType:'application/octet-stream',size:'1024'},{id:e3,name:'1x03 Tercero.mkv',mimeType:'application/octet-stream',size:'1024'},{id:e2,name:'1x02 Segundo.mkv',mimeType:'application/octet-stream',size:'1024'}];
  await boot(books,true);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));sectionClick('series');
- assert.match(el('mediaGrid').innerHTML,/Segundo/);assert.match(el('mediaGrid').innerHTML,/data-episode-thumb/);
+ assert.equal(el('count-series').textContent,'1','three episodes count as one series');assert.match(el('mediaGrid').innerHTML,/data-series=/);assert.match(el('mediaResult').textContent,/1 serie · 3 episodios/);assert.doesNotMatch(el('mediaGrid').innerHTML,/Segundo/);
+ el('mediaGrid').onclick({target:{closest:sel=>sel==='[data-series]'?{dataset:{series:'Serie de ejemplo (2004) Completa'}}:null}});
+ assert.equal(el('seriesDetail').hidden,false);assert.match(el('seriesSeasonSelect').innerHTML,/Temporada 1.*Temporada 2/);assert.match(el('mediaGrid').innerHTML,/Segundo/);assert.match(el('mediaGrid').innerHTML,/data-episode-thumb/);assert.doesNotMatch(el('mediaGrid').innerHTML,/Cuarto/);
+ el('seriesSeasonSelect').onchange({target:{value:'2'}});assert.match(el('mediaGrid').innerHTML,/Cuarto/);assert.doesNotMatch(el('mediaGrid').innerHTML,/Segundo/);el('seriesSeasonSelect').onchange({target:{value:'1'}});
+ 
  el('mediaGrid').onclick({target:{closest:sel=>sel==='[data-play]'?{dataset:{play:e2}}:null}});
  await until(()=>playerEvents.includes('play:'+e2));assert.deepEqual(playerEvents.slice(0,3),['prime','prepare:'+e2,'play:'+e2]);assert.equal(el('videoPlayer').hidden,false);
  el('videoEpisodesBtn').onclick();assert.equal(el('videoEpisodesPanel').hidden,false);assert(el('videoEpisodeList').innerHTML.indexOf('Segundo')<el('videoEpisodeList').innerHTML.indexOf('Tercero'));
  el('videoPlayer').requestFullscreen=async()=>{document.fullscreenElement=el('videoPlayer')};await el('videoFullscreen').onclick();assert.equal(document.fullscreenElement,el('videoPlayer'));
- el('videoEpisodeList').onclick({target:{closest:()=>({dataset:{videoEpisode:e3}})}});await until(()=>playerEvents.includes('play:'+e3));assert.equal(el('videoEpisodesPanel').hidden,true);assert.equal(document.fullscreenElement,el('videoPlayer'));assert(playerEvents.includes('dispose:'+e2));
+ assert.match(el('videoSeasonSelect').innerHTML,/Temporada 2/);el('videoSeasonSelect').onchange({target:{value:'2'}});assert.match(el('videoEpisodeList').innerHTML,/Cuarto/);assert.doesNotMatch(el('videoEpisodeList').innerHTML,/Segundo/);
+ el('videoEpisodeList').onclick({target:{closest:()=>({dataset:{videoEpisode:e4}})}});await until(()=>playerEvents.includes('play:'+e4));assert.equal(el('videoEpisodesPanel').hidden,true);assert.equal(document.fullscreenElement,el('videoPlayer'));assert(playerEvents.includes('dispose:'+e2));
  el('videoStage').onclick();assert.equal(el('videoChrome').inert,true);el('videoStage').onclick();assert.equal(el('videoChrome').inert,false);
- document.exitFullscreen=async()=>{document.fullscreenElement=null;};el('videoClose').onclick();assert.equal(el('videoPlayer').hidden,true);assert.equal(el('appShell').inert,false);
+ document.exitFullscreen=async()=>{document.fullscreenElement=null;};el('videoClose').onclick();assert.equal(el('videoPlayer').hidden,true);assert.equal(el('appShell').inert,false);assert.equal(el('seriesSeasonSelect').value,'2');assert.match(el('mediaGrid').innerHTML,/Cuarto/);el('seriesBack').onclick();assert.equal(el('seriesDetail').hidden,true);assert.match(el('mediaGrid').innerHTML,/data-series=/);
 });
