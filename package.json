@@ -13,7 +13,10 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@mediabunny/ac3": "1.66.8",
+    "@mediabunny/dts": "1.66.8",
     "jszip": "3.10.1",
+    "mediabunny": "1.66.8",
     "pdfjs-dist": "6.5.438"
   },
   "private": true

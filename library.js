@@ -69,3 +69,16 @@ export async function scanCollection(root,request,onProgress=()=>{}){
  for(const k of Object.keys(SECTIONS)){const unique=new Map();for(const id of folders[k]){let seenCount=0,seenFiles=0;const list=await scanFolder(id,request,(count,files)=>{scanned+=count-seenCount;total+=files-seenFiles;seenCount=count;seenFiles=files;onProgress(scanned,total);},k);for(const f of list)unique.set(f.id,f);}sections[k]=[...unique.values()];}
  return {...resolved,sections,folders};
 }
+
+// Preserve episode numbers in filenames, even when some episodes are missing.
+export function episodeInfo(item){
+ const title=String(item.fileName||item.title||'').replace(/(?:\.(?:mkv|mp4|m4v|avi|mov|webm|wmv|mpeg|mpg|ts|m2ts|3gp|flv))+$/i,'').replace(/_/g,' ').trim();
+ const path=String(item.folder||'').split(' / '),group=item.group||path[0]||'Sin carpeta';
+ const seasonFolder=path.slice(1).map(x=>x.match(/^(?:temporada|season|t|s)\s*0*(\d+)$/i)).find(Boolean);
+ const match=title.match(/^(?:S|T)?(\d{1,3})\s*(?:x|e|ep)\s*(\d{1,4})(?:\b|(?=[A-Z]))[ ._–—-]*/i)
+  ||title.match(/(?:^|[ ._-])S(\d{1,3})\s*E(\d{1,4})\b[ ._–—-]*/i);
+ const standalone=!match&&title.match(/^(?:(?:episodio|episode|capitulo|capítulo|ep|e)\s*)?(\d{1,4})(?:\b|(?=[A-Z]))[ ._–—-]*/i);
+ return {group,seriesTitle:group.replace(/\s+completa?$/i,''),season:match?Number(match[1]):seasonFolder?Number(seasonFolder[1]):1,episode:match?Number(match[2]):standalone?Number(standalone[1]):null,title:(match?title.slice(match.index+match[0].length):standalone?title.slice(standalone[0].length):title).trim()||title};
+}
+export function compareEpisodes(a,b){const x=episodeInfo(a),y=episodeInfo(b);return x.group.localeCompare(y.group,'es',{numeric:true})||x.season-y.season||(x.episode??Infinity)-(y.episode??Infinity)||x.title.localeCompare(y.title,'es',{numeric:true});}
+export function groupEpisodes(items){const groups=new Map();for(const item of [...items].sort(compareEpisodes)){const info=episodeInfo(item);if(!groups.has(info.group))groups.set(info.group,{group:info.group,title:info.seriesTitle,seasons:new Map(),count:0});const g=groups.get(info.group);if(!g.seasons.has(info.season))g.seasons.set(info.season,[]);g.seasons.get(info.season).push({item,...info});g.count++;}return [...groups.values()];}
