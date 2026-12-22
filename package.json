@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test tests.mjs",
+    "test": "node --test tests.mjs session-tests.mjs",
     "dev": "npm run build && python3 -m http.server 8080 --directory dist"
   },
   "keywords": [],
