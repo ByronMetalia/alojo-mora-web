@@ -1,0 +1,20 @@
+{
+  "name": "alojo-mora-web",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests.mjs",
+    "dev": "npm run build && python3 -m http.server 8080 --directory dist"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "jszip": "3.10.1",
+    "pdfjs-dist": "6.5.438"
+  },
+  "private": true
+}

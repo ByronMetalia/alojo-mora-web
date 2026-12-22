@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://books.google.com https://books.googleusercontent.com https://covers.openlibrary.org; connect-src 'self' https://accounts.google.com https://www.googleapis.com https://openlibrary.org https://books.google.com https://covers.openlibrary.org; frame-src https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com"><meta name="theme-color" content="#111411"><meta name="description" content="Tu biblioteca personal, organizada y conectada a Google Drive.">
+<meta name="application-name" content="ALOJO MORA"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="ALOJO MORA"><link rel="manifest" href="./manifest.webmanifest" ><link rel="icon" type="image/png" href="./icon-192.png"><link rel="apple-touch-icon" href="./icon-192.png"><title>ALOJO MORA</title><link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<section id="login" class="login-screen">
+<div class="login-card"><img class="login-logo" src="./icon-192.png" alt=""><div class="hero-kicker">BIBLIOTECA PRIVADA</div><h1>ALOJO MORA</h1><p>Conecta tu cuenta de Google para explorar tus libros. Solo se mostrarán los archivos que puedas consultar en Drive.</p>
+<label for="folderInput">Carpeta de libros en Google Drive</label><input id="folderInput" placeholder="Pega el enlace de la carpeta" autocomplete="off" inputmode="url">
+<details id="advancedSetup"><summary>Configuración inicial de Google</summary><label for="clientInput">ID de cliente OAuth de aplicación web</label><input id="clientInput" placeholder="ID de cliente OAuth (no contraseña)" autocomplete="off"><p class="detail-note">Necesario solo mientras se configura la conexión. El identificador no es un secreto.</p></details>
+<button id="loginBtn" class="primary">Conectar con Google</button><p id="loginStatus" role="status"></p><p class="detail-note">Acceso de solo lectura. No guardamos credenciales ni compartimos tus archivos.</p>
+<button id="loginInstall" class="outline">Instalar ALOJO MORA</button></div></section>
+<div class="shell" id="appShell" hidden>
+<aside class="sidebar" id="sidebar">
+  <a class="brand" href="./" aria-label="ALOJO MORA inicio"><img class="brand-logo" src="./icon-192.png" alt=""><span>ALOJO MORA<small>BIBLIOTECA DIGITAL</small></span></a>
+  <div class="nav-caption">BIBLIOTECA</div>
+  <nav aria-label="Navegación">
+    <button class="nav-btn active" data-view="all"><span class="nav-icon">▦</span> Explorar <span class="nav-count" id="navTotal">—</span></button>
+    <button class="nav-btn" data-view="authors"><span class="nav-icon">◉</span> Autores</button>
+    <button class="nav-btn" data-view="favorite"><span class="nav-icon">♡</span> Favoritos</button>
+    <button class="nav-btn" data-view="reading"><span class="nav-icon">◫</span> Mis lecturas</button>
+    <button class="nav-btn" data-view="duplicates"><span class="nav-icon">▧</span> Posibles duplicados</button>
+  </nav>
+  <div class="nav-caption categories-caption">GÉNEROS</div>
+  <div id="sideGenres" class="side-genres"></div>
+  <div class="sidebar-bottom"><div class="connection"><span class="connection-dot"></span><span>Archivos en Google Drive<small>Biblioteca privada</small></span></div><button id="installBtn" class="outline small">Instalar aplicación</button><button id="manageBtn" class="outline small">Gestionar catálogo</button></div>
+</aside>
+<div class="main">
+  <header class="topbar"><button id="menuBtn" class="icon-btn mobile-menu" aria-label="Abrir menú">☰</button><div class="mobile-brand"><img src="./icon-192.png" alt=""><span>ALOJO MORA</span></div>
+    <div class="search-wrap"><span class="search-icon">⌕</span><input id="search" type="search" placeholder="Buscar libro, autor o género…" aria-label="Buscar libro, autor o género" autocomplete="off"><button id="clearSearch" class="clear" aria-label="Limpiar búsqueda" hidden>×</button></div>
+    <button class="primary top-add" id="addBtn">↻ <span>Actualizar</span></button><button class="avatar" id="profileBtn" title="Biblioteca personal" aria-label="Gestionar biblioteca">AM</button>
+  </header>
+  <main class="content">
+    <section class="hero" id="hero"><div class="hero-info"><div class="hero-kicker">TU COLECCIÓN DIGITAL</div><h1>Un mundo de ideas,<br> a tu alcance<span>.</span></h1><p>Tu catálogo se sincroniza con Google Drive. Descubre tu próxima lectura sin descargar todos tus libros.</p><div class="hero-actions"><button class="primary" id="exploreBtn">Explorar biblioteca</button><button class="outline" id="continueBtn">Mis lecturas</button></div></div><div class="hero-art" id="heroArt"></div></section>
+    <section class="stats" id="stats" aria-label="Resumen de la biblioteca"><div><span id="totalStat">—</span><small>Libros y documentos</small></div><div><span id="authorsStat">—</span><small>Autores identificados</small></div><div><span id="genreStat">—</span><small>Géneros</small></div><div><span id="favStat">—</span><small>Favoritos</small></div></section>
+    <section id="browse">
+      <div class="section-heading"><div><h2 id="heading">Explorar biblioteca</h2><p id="subtitle">Tus libros, organizados por título, autor y género.</p></div><button class="outline enrich-btn" id="enrichBtn">✧ Completar fichas</button></div>
+      <div id="chips" class="chips" aria-label="Filtrar por género"></div>
+      <div class="filters" id="filters"><div class="filter-select"><label for="authorFilter">Autor</label><select id="authorFilter"><option value="">Todos</option></select></div><div class="filter-select format-select"><label for="formatFilter">Formato</label><select id="formatFilter"><option value="">Todos</option><option>PDF</option><option>EPUB</option></select></div><div class="filter-select"><label for="sortFilter">Orden</label><select id="sortFilter"><option value="recommended">Destacados</option><option value="title">Título A–Z</option><option value="author">Autor A–Z</option><option value="size">Mayor tamaño</option></select></div><button id="resetBtn" class="text-btn">Limpiar filtros</button></div>
+      <div class="result-line"><span id="resultCount" role="status">Conectando con Drive…</span><span id="syncText"></span></div>
+      <div id="progressWrap" class="progress-wrap" hidden><span id="progressText"></span><progress id="progress" value="0" max="1"></progress><button class="text-btn" id="pauseEnrich">Pausar</button></div>
+      <div id="grid" class="book-grid" aria-live="polite"></div>
+      <div id="empty" class="empty" hidden><h3>No hay resultados</h3><p>Prueba otra búsqueda o cambia tus filtros.</p><button id="emptyReset" class="outline">Ver todos los libros</button></div>
+      <div id="moreWrap" class="more-wrap" hidden><button class="outline" id="moreBtn">Ver más libros</button></div>
+    </section>
+    <footer><span>ALOJO MORA · Biblioteca personal</span><span>Los archivos originales permanecen en Google Drive.</span></footer>
+  </main>
+</div>
+</div>
+<div id="overlay" class="mobile-overlay" hidden></div>
+<dialog id="detail" class="dialog"><div class="dialog-bar"><span>Ficha del libro</span><button class="icon-btn close" data-close="detail" aria-label="Cerrar">×</button></div><div id="detailBody"></div></dialog>
+<dialog id="reader" class="dialog reader"><div class="dialog-bar"><div id="readerTitle">Vista previa</div><button class="icon-btn close" data-close="reader" aria-label="Cerrar vista previa">×</button></div><p class="reader-note">Muestra de hasta cuatro páginas del archivo. Para leer el libro completo, utiliza Google Drive si tienes autorización.</p><div class="preview-scroll" id="previewPages"></div></dialog>
+<dialog id="manage" class="dialog compact"><div class="dialog-bar"><span>Gestionar biblioteca</span><button class="icon-btn close" data-close="manage" aria-label="Cerrar">×</button></div><div class="manage-body"><h2>Tu catálogo</h2><p id="manageStatus"></p><button class="primary" id="syncBtn">Actualizar desde Drive</button><button class="outline" id="clearCacheBtn">Borrar portadas y fichas guardadas</button><button class="outline" id="disconnectBtn">Cerrar sesión</button><p class="notice">Sube los libros a Drive; se detectarán con la aplicación abierta y al volver a entrar. Las fichas y portadas se guardan de forma local en este dispositivo.</p></div></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="https://accounts.google.com/gsi/client" async defer></script><script src="./vendor/jszip.min.js" defer></script><script type="module" src="./app.js"></script>
+</body>
+</html>
