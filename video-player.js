@@ -38,7 +38,31 @@ async function loadDecoders(){
 }
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 export const clampTime=(p,d)=>Math.max(0,Math.min(Number.isFinite(d)?d:0,Number(p)||0));
-export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onTracks,startAt=0,audioContext=null}){
+// Quality limits the rendered image, never upscales or requests a different source file.
+export const normalizeQuality=value=>['480','720','1080','original'].includes(value)?value:'720';
+export const normalizeAspect=value=>['cover','contain','fill','scale-down'].includes(value)?value:'cover';
+export function qualityDimensions(width,height,mode){
+ const limit={480:[854,480],720:[1280,720],1080:[1920,1080]}[normalizeQuality(mode)];
+ if(!limit)return {width,height};
+ const [w,h]=width>=height?limit:[limit[1],limit[0]],scale=Math.min(1,w/width,h/height);
+ return {width:Math.max(1,Math.round(width*scale)),height:Math.max(1,Math.round(height*scale))};
+}
+const languageAliases={spa:'es',eng:'en',jpn:'ja',por:'pt',fra:'fr',fre:'fr',deu:'de',ger:'de',ita:'it',rus:'ru',zho:'zh',chi:'zh',kor:'ko',ara:'ar',cat:'ca',hin:'hi',nld:'nl',dut:'nl',pol:'pl',tur:'tr',swe:'sv',dan:'da',nor:'no',fin:'fi',ukr:'uk',ces:'cs',cze:'cs',ell:'el',gre:'el',heb:'he',ron:'ro',rum:'ro'};
+const namedLanguages=[['es',/\b(espa[ñn]ol|spanish|castellano|latino(?:am[eé]rica(?:no)?)?)\b/i],['en',/\b(english|ingl[eé]s)\b/i],['ja',/\b(japanese|japon[eé]s)\b/i],['pt',/\b(portugu[eéê]s|portuguese)\b/i],['fr',/\b(french|franc[eé]s)\b/i],['de',/\b(german|alem[aá]n)\b/i],['it',/\b(italian|italiano)\b/i],['ko',/\b(korean|coreano)\b/i],['zh',/\b(chinese|chino|mandar[ií]n)\b/i],['ru',/\b(russian|ruso)\b/i]];
+export function audioLanguage(language,name=''){
+ const raw=String(language||'').trim().toLowerCase().replace(/_/g,'-'),[primary,...region]=raw.split('-');
+ let code=languageAliases[primary]||primary;
+ if(!code||['und','mul','mis','zxx','unknown'].includes(code)){const matched=namedLanguages.filter(([,pattern])=>pattern.test(name));code=matched.length===1?matched[0][0]:'';region.length=0;}
+ if(!code||!/^([a-z]{2,3})$/.test(code))return {code:'',label:''};
+ try{const tag=[code,...region].join('-'),display=new Intl.DisplayNames(['es'],{type:'language',fallback:'none',languageDisplay:'standard'}).of(tag);if(display)return {code,label:display.charAt(0).toLocaleUpperCase('es')+display.slice(1)};}catch{}
+ return {code:'',label:''};
+}
+export function labelAudioTracks(tracks){
+ const resolved=tracks.map(t=>{const lang=audioLanguage(t.language,t.name);return {...t,languageCode:lang.code,label:lang.label||'Audio '+(t.index+1)};});
+ const counts=new Map(),seen=new Map();for(const t of resolved)counts.set(t.label,(counts.get(t.label)||0)+1);
+ return resolved.map(t=>{if(counts.get(t.label)<2)return t;const n=(seen.get(t.label)||0)+1;seen.set(t.label,n);return {...t,label:t.label+' ('+n+')'};});
+}
+export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onTracks,onQuality=()=>{},quality='720',startAt=0,audioContext=null}){
  const mb=await loadDecoders(),source=driveRangeSource({id:item.id,size:item.size,getToken,signal,onUnauthorized});
  const input=new mb.Input({source:new mb.CustomSource(source),formats:mb.ALL_FORMATS});
  let disposed=false,generation=0,ctx=audioContext,gain,videoSink,audioSink,selected=-1,tracks=[],duration=0,first=0,position=0,base=0,clockStart=0,playing=false,loading=false,frameId=0,iterators=[],nodes=new Set(),volume=1,bufferRetries=0;
@@ -50,17 +74,18 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
  function draw(frame){if(!frame)return;const f=frame.canvas;if(canvas.width!==f.width||canvas.height!==f.height){canvas.width=f.width;canvas.height=f.height;}c.drawImage(f,0,0);}
  function error(err){stop();onError(err?.message||'No fue posible reproducir este archivo.');}
  function dispose(){if(disposed)return;stop();disposed=true;input.dispose();source.dispose();if(gain)try{gain.disconnect();}catch{}if(ctx&&!audioContext)void ctx.close().catch(()=>{});}
- let video;
+ let video,originalWidth,originalHeight,currentQuality=normalizeQuality(quality);
+ function applyQuality(mode){const dimensions=qualityDimensions(originalWidth,originalHeight,mode),sink=new mb.CanvasSink(video,{...dimensions,fit:'contain',poolSize:3});videoSink=sink;currentQuality=mode;onQuality({mode,original:{width:originalWidth,height:originalHeight},current:dimensions});}
  try{
   video=await input.getPrimaryVideoTrack();if(!video)throw Error('No se encontró una pista de vídeo.');
   const codec=await video.getCodec();if(!await video.canDecode())throw Error('Códec de vídeo no compatible con este dispositivo: '+(codec||'desconocido')+'.');
   const audio=await input.getAudioTracks();
-  tracks=await Promise.all(audio.map(async(track,index)=>{const codec=await track.getCodec(),language=await track.getLanguageCode();return {track,index,language,codec,label:[await track.getName()||('Audio '+(index+1)),language==='und'?'':language,codec].filter(Boolean).join(' · '),supported:await track.canDecode().catch(()=>false)};}));
+  tracks=labelAudioTracks(await Promise.all(audio.map(async(track,index)=>({track,index,codec:await track.getCodec(),language:await track.getLanguageCode(),name:await track.getName(),supported:await track.canDecode().catch(()=>false)}))));
   const available=tracks.filter(t=>t.supported);if(tracks.length&&!available.length)throw Error('Ninguna pista de audio es compatible: '+tracks.map(t=>t.codec||'desconocido').join(', ')+'.');
-  selected=(available.find(t=>/^(es|spa)(-|$)/i.test(t.language))||available[0])?.index??-1;
+  selected=(available.find(t=>t.languageCode==='es')||available[0])?.index??-1;
   const all=[video,...audio];first=await input.getFirstTimestamp(all);const end=await input.getDurationFromMetadata(all)??(item.durationMs?first+item.durationMs/1000:await input.computeDuration(all));duration=end-first;
   if(!Number.isFinite(duration)||duration<=0)throw Error('No se pudo determinar la duración.');
-  const width=await video.getDisplayWidth();videoSink=new mb.CanvasSink(video,{width:Math.min(1280,width),poolSize:3});
+  [originalWidth,originalHeight]=await Promise.all([video.getDisplayWidth(),video.getDisplayHeight()]);applyQuality(currentQuality);
   if(selected>=0)audioSink=new mb.AudioBufferSink(tracks[selected].track);
   position=clampTime(startAt,duration);if(position>=duration-1)position=0;
   onTracks(tracks.map(({index,label,supported})=>({index,label,supported})),selected);
@@ -92,7 +117,13 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
   }catch(err){if(active(g))error(err);}
  }
  async function seek(value){const resume=playing||loading;stop();position=clampTime(value,duration);update();if(resume)await play();else{const g=generation;onStatus('Buscando…');try{const f=await videoSink.getCanvas(first+Math.min(position,Math.max(0,duration-.05)));if(active(g)){draw(f);onStatus('En pausa');}}catch(err){if(active(g))error(err);}}}
- return {play,pause(){stop();onStatus('En pausa');},seek,dispose,get position(){return current()},get duration(){return duration},get playing(){return playing||loading},setVolume(v){volume=Math.max(0,Math.min(1,Number(v)||0));if(gain)gain.gain.value=volume;},async selectAudio(index){const t=tracks.find(x=>x.index===Number(index)&&x.supported);if(!t)return;const resume=playing||loading;stop();selected=t.index;audioSink=new mb.AudioBufferSink(t.track);if(resume)await play();else onStatus('Audio: '+t.label);}};
+ async function selectQuality(value){
+  const mode=normalizeQuality(value);if(disposed||mode===currentQuality)return;
+  const resume=playing||loading;stop();const g=generation;
+  try{applyQuality(mode);if(resume)await play();else{onStatus('Ajustando resolución…');const f=await videoSink.getCanvas(first+Math.min(position,Math.max(0,duration-.05)));if(active(g)){draw(f);onStatus('En pausa');}}}
+  catch(err){if(active(g))error(err);}
+ }
+ return {play,selectQuality,pause(){stop();onStatus('En pausa');},seek,dispose,get position(){return current()},get duration(){return duration},get playing(){return playing||loading},setVolume(v){volume=Math.max(0,Math.min(1,Number(v)||0));if(gain)gain.gain.value=volume;},async selectAudio(index){const t=tracks.find(x=>x.index===Number(index)&&x.supported);if(!t)return;const resume=playing||loading;stop();selected=t.index;audioSink=new mb.AudioBufferSink(t.track);if(resume)await play();else onStatus('Audio: '+t.label);}};
 }
 
 // One still from a short, bounded read. No audio decoding and no persistent media file.

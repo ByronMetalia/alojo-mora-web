@@ -68,3 +68,28 @@ test('no guessed show cover when exact title or year does not match',async()=>{
  const result=await fetchSeriesMetadata('Serie de ejemplo (2004)',{fetcher:async(raw)=>{const u=new URL(raw);return Response.json(u.hostname==='api.tvmaze.com'?[{show:{id:8,name:'Serie de ejemplo',premiered:'2010-01-01'}}]:{query:{search:[]}});}});
  assert.equal(result,null);
 });
+
+import {qualityDimensions,normalizeQuality,normalizeAspect,audioLanguage,labelAudioTracks} from './video-player.js';
+test('quality caps dimensions, respects aspect ratio and never upscales a smaller original',()=>{
+ assert.deepEqual(qualityDimensions(1920,1080,'480'),{width:853,height:480});
+ assert.deepEqual(qualityDimensions(1920,1080,'720'),{width:1280,height:720});
+ assert.deepEqual(qualityDimensions(3840,2160,'1080'),{width:1920,height:1080});
+ assert.deepEqual(qualityDimensions(3840,2160,'original'),{width:3840,height:2160});
+ assert.deepEqual(qualityDimensions(640,480,'1080'),{width:640,height:480});
+ assert.deepEqual(qualityDimensions(1440,1080,'720'),{width:960,height:720});
+ assert.deepEqual(qualityDimensions(1080,1920,'720'),{width:720,height:1280});
+ assert.deepEqual(qualityDimensions(2560,1080,'1080'),{width:1920,height:810});
+ assert.equal(normalizeQuality('4k'),'720');assert.equal(normalizeAspect('bad'),'cover');
+ for(const mode of ['contain','cover','fill','scale-down'])assert.equal(normalizeAspect(mode),mode);
+});
+test('MKV audio languages translate cleanly, respect metadata and do not invent unknown languages',()=>{
+ assert.equal(audioLanguage('spa','Track 1').label,'Español');
+ assert.equal(audioLanguage('eng').label,'Inglés');
+ assert.equal(audioLanguage('jpn').label,'Japonés');
+ assert.equal(audioLanguage('und','English').label,'Inglés');
+ assert.equal(audioLanguage('und','Audio principal').label,'');
+ assert.equal(audioLanguage('und','English / Spanish').label,'');
+ assert.equal(audioLanguage('spa','English').label,'Español');
+ const tracks=labelAudioTracks([{index:0,language:'spa',supported:true},{index:1,language:'es',supported:true},{index:2,language:'eng',supported:false},{index:3,language:'und'}]);
+ assert.deepEqual(tracks.map(t=>t.label),['Español (1)','Español (2)','Inglés','Audio 4']);assert.equal(tracks[2].supported,false);
+});
