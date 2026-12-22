@@ -62,7 +62,7 @@ export function labelAudioTracks(tracks){
  const counts=new Map(),seen=new Map();for(const t of resolved)counts.set(t.label,(counts.get(t.label)||0)+1);
  return resolved.map(t=>{if(counts.get(t.label)<2)return t;const n=(seen.get(t.label)||0)+1;seen.set(t.label,n);return {...t,label:t.label+' ('+n+')'};});
 }
-export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onTracks,onQuality=()=>{},quality='720',startAt=0,audioContext=null}){
+export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onEnded=()=>{},onTracks,onQuality=()=>{},quality='720',startAt=0,audioContext=null}){
  const mb=await loadDecoders(),source=driveRangeSource({id:item.id,size:item.size,getToken,signal,onUnauthorized});
  const input=new mb.Input({source:new mb.CustomSource(source),formats:mb.ALL_FORMATS});
  let disposed=false,generation=0,ctx=audioContext,gain,videoSink,audioSink,selected=-1,tracks=[],duration=0,first=0,position=0,base=0,clockStart=0,playing=false,loading=false,frameId=0,iterators=[],nodes=new Set(),volume=1,bufferRetries=0;
@@ -111,7 +111,7 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
      audioEnd=Math.max(audioEnd,b.timestamp+b.duration);result=await ai.next();
     }audioDone=true;}
    async function videoLoop(){for await(const f of vi){if(!active(g))return;while(active(g)&&f.timestamp>absolute()+.016)await delay(Math.min(40,Math.max(5,(f.timestamp-absolute())*1000)));if(!active(g))return;draw(f);videoEnd=f.timestamp+f.duration;}videoDone=true;}
-   const tick=()=>{if(!active(g)||!playing)return;if(current()>=duration-.04){stop();position=duration;onStatus('Reproducción terminada');update();return;}
+   const tick=()=>{if(!active(g)||!playing)return;if(current()>=duration-.04){stop();position=duration;onStatus('Reproducción terminada');update();onEnded();return;}
     if(current()-base>12)bufferRetries=0;if((!audioDone&&absolute()>audioEnd+.65)||(!videoDone&&absolute()>videoEnd+.65)){bufferWarning();return;}update();frameId=requestAnimationFrame(tick);};
    onStatus('Reproduciendo');void audioLoop().catch(e=>{if(active(g))error(e)});void videoLoop().catch(e=>{if(active(g))error(e)});tick();
   }catch(err){if(active(g))error(err);}
@@ -127,12 +127,12 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
 }
 
 // One still from a short, bounded read. No audio decoding and no persistent media file.
-export async function createEpisodeThumbnail({item,getToken,signal,onUnauthorized}){
+export async function createEpisodeThumbnail({item,getToken,signal,onUnauthorized,width=320}){
  const mb=await loadDecoders();if(signal?.aborted)throw new DOMException('Cancelado','AbortError');
  const source=driveRangeSource({id:item.id,size:item.size,getToken,signal,onUnauthorized,maxBytes:12*1024*1024,maxRequests:48,prefetchProfile:'none'});
  const input=new mb.Input({source:new mb.CustomSource(source),formats:mb.ALL_FORMATS});
  try{const track=await input.getPrimaryVideoTrack();if(!track||!await track.canDecode())return null;
-  const t=await track.getFirstTimestamp(),end=await input.getDurationFromMetadata([track]),sink=new mb.CanvasSink(track,{width:320,poolSize:1});
+  const t=await track.getFirstTimestamp(),end=await input.getDurationFromMetadata([track]),sink=new mb.CanvasSink(track,{width:Math.max(320,Math.min(960,Number(width)||320)),poolSize:1});
   const frame=await sink.getCanvas(end&&end>t+4?t+3:t);if(!frame||signal?.aborted)return null;const canvas=frame.canvas;
   if(typeof canvas.convertToBlob==='function')return await canvas.convertToBlob({type:'image/jpeg',quality:.77});
   return await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.77));

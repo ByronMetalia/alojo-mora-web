@@ -20,10 +20,10 @@ async function boot(chosen='',mockPlayer=false){
    export {normalizeQuality,normalizeAspect} from '${new URL('./video-player.js',import.meta.url).href}';
    export function primeAudioContext(ctx){globalThis.playerEvents.push('prime');return ctx||{close:async()=>{},state:'running'};}
    export async function createEpisodeThumbnail(){return null;}
-   export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false;const update=()=>opts.onUpdate({duration:100,position:2,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return 2},get playing(){return playing},setVolume(){},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
+   export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./video-player.js?v=20261222-player4'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'");
-   await import('data:text/javascript;base64,'+Buffer.from(resolved).toString('base64'));
+   const resolved=code.replace("'./video-player.js?v=20261222-cinema1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'");
+   await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
 }
@@ -88,4 +88,44 @@ test('recent history keeps ten latest unfinished videos and uses cached series a
   const cachedStart=network.length;await boot();await until(()=>el('login').hidden&&el('resumeList').innerHTML.includes('Serie de ejemplo'));
   assert.equal((el('resumeList').innerHTML.match(/data-resume="/g)||[]).length,10);assert.match(el('resumeList').innerHTML,/Película reciente 11/);assert.doesNotMatch(el('resumeList').innerHTML,/RECENT_MOVIE_00000/);assert.equal(el('homeResume').hidden,false);await until(()=>{el('homeBtn').onclick();return el('resumeList').innerHTML.includes('https://static.tvmaze.com/uploads/images/medium_portrait/1/2.jpg')});assert.match(el('resumeList').innerHTML,/resume-poster/);assert.equal(network.length,cachedStart,'cached home should not read Drive for movie stills until reconnected');sectionClick('movies');contextClick('filter','watching');assert.equal(el('mediaHeading').textContent,'Películas en curso');assert.doesNotMatch(el('mediaGrid').innerHTML,/RECENT_MOVIE_00000/);assert.match(el('mediaGrid').innerHTML,/RECENT_MOVIE_00011/);el('mediaReset').onclick();assert.match(el('mediaGrid').innerHTML,/RECENT_MOVIE_00000/);
  }finally{files[movie]=previousMovies;}
+});
+
+test('cinematic details resume progress and autoplay respects preference, seasons, end of series and movies',async()=>{
+ storage.clear();persisted.clear();extra=false;globalThis.playerEvents=[];
+ const e1='AUTO_TEST_EPISODE_001',e2='AUTO_TEST_EPISODE_002',e3='AUTO_TEST_EPISODE_003',m='AUTO_TEST_MOVIE_12345',showFolder='AUTO_TEST_SHOW_123456';
+ const oldSeries=files[series],oldMovies=files[movie];dirs.push(folder(showFolder,'Serie de continuidad (2021)',[series]));
+ files[series]=[folder(showFolder,'Serie de continuidad (2021)',[series])];files[showFolder]=[
+  {id:e1,name:'1x01 Inicio.mkv',mimeType:'video/mkv',size:'1024'},
+  {id:e2,name:'1x02 Segundo.mkv',mimeType:'video/mkv',size:'1024'},
+  {id:e3,name:'2x01 Final.mkv',mimeType:'video/mkv',size:'1024'}
+ ];files[movie]=[{id:m,name:'Película cinematográfica.mp4',mimeType:'video/mp4',size:'1024'}];
+ const click=(id,selector,dataset)=>el(id).onclick({target:{closest:sel=>sel===selector?{dataset}:null}});
+ const finishIntro=async id=>{await until(()=>playerEvents.includes('prepare:'+id));if(!el('videoIntro').hidden)el('videoIntroSkip').onclick();await until(()=>playerEvents.includes('play:'+id));};
+ try{
+  await boot(books,true);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));document.hidden=false;
+  const ns=storage.get(pointer);
+  sectionClick('series');click('mediaGrid','[data-series]',{series:'Serie de continuidad (2021)'});
+  assert.match(el('seriesHero').innerHTML,/feature-stage feature-series/);
+  assert.match(el('seriesHero').innerHTML,/seriesAutoNext.*checked/);
+  assert.match(el('seriesHero').innerHTML,new RegExp('data-hero-play="'+e1+'"'));
+  click('seriesHero','[data-hero-play]',{heroPlay:e1});await finishIntro(e1);
+  assert.equal(el('videoAutoNextRow').hidden,false);assert.equal(el('videoAutoNext').checked,true);
+  el('videoPlayer').requestFullscreen=async()=>{document.fullscreenElement=el('videoPlayer')};await el('videoFullscreen').onclick();
+  const finishOld=globalThis.mockFinish;finishOld();await finishIntro(e2);
+  assert.equal(document.fullscreenElement,el('videoPlayer'));assert.equal(persisted.get(ns+'preferences')[e1].videoPosition,100);
+  const count=playerEvents.length;finishOld();await new Promise(r=>setTimeout(r,10));assert.equal(playerEvents.length,count,'stale end callback must not switch the active episode');
+  // Auto-advance across season boundary.
+  globalThis.mockFinish();await finishIntro(e3);assert.match(el('videoTitle').textContent,/T2 · E01/);
+  globalThis.mockFinish();await new Promise(r=>setTimeout(r,10));el('videoAutoNext').onchange({target:{checked:false}});assert.equal(storage.get('alojo-video-next-v1'),'off');
+  assert.equal(playerEvents.filter(x=>x==='play:'+e1).length,1);assert.equal(el('videoNext').hidden,true);
+  document.exitFullscreen=async()=>{document.fullscreenElement=null};el('videoClose').onclick();assert.match(el('seriesHero').innerHTML,/Volver a ver/);
+  // Replaying with auto-next disabled stops even when a following episode exists.
+  click('seriesHero','[data-hero-play]',{heroPlay:e1});await until(()=>playerEvents.filter(x=>x==='prepare:'+e1).length===2);el('videoIntroSkip').onclick();await until(()=>playerEvents.filter(x=>x==='play:'+e1).length===2);
+  assert.equal(el('videoAutoNext').checked,false);globalThis.mockFinish();await new Promise(r=>setTimeout(r,10));assert.equal(playerEvents.filter(x=>x==='play:'+e2).length,1);assert.equal(el('videoNext').hidden,false);el('videoNext').onclick();await until(()=>playerEvents.filter(x=>x==='prepare:'+e2).length===2);el('videoIntroSkip').onclick();await until(()=>playerEvents.filter(x=>x==='play:'+e2).length===2);
+  el('videoClose').onclick();assert.match(el('seriesHero').innerHTML,/Reanudar/);assert.match(el('seriesHero').innerHTML,new RegExp('data-hero-play="'+e2+'"'));el('homeBtn').onclick();sectionClick('movies');click('mediaGrid','[data-open]',{open:m});assert.match(el('detailBody').innerHTML,/feature-stage feature-movie/);assert.match(el('detailBody').innerHTML,/Reproducir/);
+  click('detailBody','[data-play]',{play:m});await finishIntro(m);assert.equal(el('videoAutoNextRow').hidden,true);el('videoClose').onclick();assert.match(el('detailBody').innerHTML,/Reanudar/);assert.match(el('detailBody').innerHTML,/feature-progress/);assert.match(el('detailBody').innerHTML,/Desde el inicio/);
+  const intros=playerEvents.filter(x=>x==='intro').length;click('detailBody','[data-play]',{play:m});await until(()=>playerEvents.filter(x=>x==='play:'+m).length===2);assert.equal(playerEvents.filter(x=>x==='intro').length,intros,'resume skips intro');el('videoClose').onclick();
+  click('detailBody','[data-restart]',{restart:m});await until(()=>playerEvents.filter(x=>x==='prepare:'+m).length===3);assert.equal(el('videoIntro').hidden,false);el('videoIntroSkip').onclick();await until(()=>playerEvents.filter(x=>x==='play:'+m).length===3);globalThis.mockFinish();el('videoClose').onclick();assert.match(el('detailBody').innerHTML,/Volver a ver/);
+  await boot();await until(()=>el('login').hidden);assert.equal(storage.get('alojo-video-next-v1'),'off');sectionClick('series');click('mediaGrid','[data-series]',{series:'Serie de continuidad (2021)'});assert.doesNotMatch(el('seriesHero').innerHTML,/seriesAutoNext[^>]*checked/);
+ }finally{files[series]=oldSeries;files[movie]=oldMovies;delete files[showFolder];}
 });
