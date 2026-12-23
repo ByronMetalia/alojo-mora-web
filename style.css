@@ -283,3 +283,21 @@ dialog{background:#fff;color:var(--text);border:1px solid var(--border);box-shad
 .brightness-setting output{color:#d5baff;font-weight:650;font-variant-numeric:tabular-nums}
 .brightness-setting input{width:100%;height:28px;min-width:0;accent-color:#a78bfa;cursor:pointer;touch-action:none}
 .brightness-setting small{font-size:11px;color:#c5bad5}
+
+
+/* Stable drag surface: empty overlay space belongs to the video, not controls. */
+.cinema-stage,.cinema-stage canvas{touch-action:none;user-select:none;-webkit-user-select:none}
+.cinema-top,.cinema-bottom,.cinema-center{pointer-events:none}
+.cinema-chrome button,.cinema-chrome input,.cinema-chrome select,.cinema-chrome a{pointer-events:auto}
+.cinema-next-prompt{position:absolute;right:max(20px,calc(env(safe-area-inset-right) + 14px));bottom:max(24px,calc(env(safe-area-inset-bottom) + 20px));display:flex;align-items:center;gap:20px;padding:13px 18px;border:1px solid #d9c7ff75;border-radius:14px;background:#7851d4ee;color:#fff;box-shadow:0 5px 22px #0008;font:inherit;cursor:pointer;text-align:left;z-index:1}
+.cinema-next-prompt strong,.cinema-next-prompt small{display:block}
+.cinema-next-prompt strong{font-size:14px}.cinema-next-prompt small{font-size:11px;margin-top:3px;color:#f0e8ff}
+#videoChrome:not(.cinema-controls-hidden) ~ .cinema-next-prompt{bottom:calc(126px + env(safe-area-inset-bottom))}
+.cinema.is-intro .cinema-next-prompt,.cinema.is-loading .cinema-next-prompt{display:none}
+.cinema:has(.cinema-settings:not([hidden])) .cinema-next-prompt,.cinema:has(.cinema-episodes:not([hidden])) .cinema-next-prompt{display:none}
+.audio-delay-setting>span{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.audio-delay-setting output{font-weight:650;color:#d5baff;font-variant-numeric:tabular-nums;white-space:nowrap}
+.audio-delay-setting input{width:100%;accent-color:#a78bfa;touch-action:none}
+.audio-delay-setting small{font-size:11px;color:#c5bad5}
+.sync-reset{align-self:flex-start;margin-top:-12px;padding:5px 9px;border:1px solid #9b81d65e;border-radius:8px;background:transparent;color:#d5baff;font:inherit;font-size:12px;cursor:pointer}
+@media(orientation:landscape) and (max-height:520px){#videoChrome:not(.cinema-controls-hidden) ~ .cinema-next-prompt{bottom:calc(94px + env(safe-area-inset-bottom))}.cinema-next-prompt{padding:10px 14px}}

@@ -94,7 +94,7 @@ test('MKV audio languages translate cleanly, respect metadata and do not invent 
  assert.deepEqual(tracks.map(t=>t.label),['Español (1)','Español (2)','Inglés','Audio 4']);assert.equal(tracks[2].supported,false);
 });
 
-import {normalizeBrightness,brightnessFromSwipe,createScreenKeeper} from './player-comfort.js';
+import {normalizeBrightness,brightnessFromSwipe,brightnessAfterMovement,createScreenKeeper} from './player-comfort.js';
 test('brightness gestures raise/lower displayed pixels, clamp limits and preserve original default',()=>{
  assert.equal(normalizeBrightness(''),100);assert.equal(normalizeBrightness('invalid'),100);
  assert.equal(normalizeBrightness(200),150);assert.equal(normalizeBrightness(0),20);
@@ -128,7 +128,7 @@ test('late wake lock requests are released after closing and denied requests can
  second.setActive(true);await settle();assert.equal(second.active,false);assert.equal(typeof retry,'function');const run=retry;retry=null;run();await settle();assert.equal(second.active,true);assert.equal(attempts,2);second.setActive(false);await settle();assert.equal(second.active,false);
 });
 
-import {audioPresentationTime,audioSchedule,takeDueFrame,createVideoPlayer} from './video-player.js';
+import {audioPresentationTime,audioSchedule,takeDueFrame,createVideoPlayer,normalizeAudioDelay} from './video-player.js';
 test('video uses the audible clock, with a bounded latency fallback',()=>{
  const ctx={state:'running',currentTime:12,baseLatency:.02,outputLatency:.18,getOutputTimestamp:()=>({contextTime:11.75,performanceTime:1000})};
  assert(Math.abs(audioPresentationTime(ctx,1050)-11.8)<1e-9);
@@ -171,9 +171,9 @@ test('actual playback loop uses audible time, draws only latest due frame, and r
  try{
   player=await createVideoPlayer({decoderModule,item:{id:'TEST_VIDEO_FILE_1234',size:1024},canvas:{width:640,height:480,getContext:()=>({drawImage(f){drawn.push(f.timestamp)}})},getToken:()=>'',audioContext:ctx,onStatus:s=>status.push(s),onUpdate(){},onError:s=>errors.push(s),onTracks(){}});
   await player.play();await settle();
-  assert.deepEqual(drawn,[0]);assert(Math.abs(starts[0].when-10.25)<1e-8);
+  assert.deepEqual(drawn,[0]);assert(Math.abs(starts[0].when-10.31)<1e-8,'default delays audio by 60ms');
   await advance(10.54);
-  assert.deepEqual(drawn,[0,.08],'skips obsolete .04 frame and never leads audible clock');
+  assert.deepEqual(drawn,[0,.08],'skips obsolete .04 frame while anticipating next display paint');
   assert(Math.abs(player.position-.09)<.002);
   await advance(11.2);
   assert(status.some(s=>s.includes('Sincronizando audio y vídeo')));
@@ -181,4 +181,19 @@ test('actual playback loop uses audible time, draws only latest due frame, and r
   assert(player.position<.2,'resume from last shared buffered point, not ahead of the picture');
   assert.equal(errors.length,0);
  }finally{player?.dispose();globalThis.requestAnimationFrame=previousRAF;globalThis.cancelAnimationFrame=previousCancel;}
+});
+
+test('audio calibration defaults to a small delay and supports precise signed correction',()=>{
+ assert.equal(normalizeAudioDelay(''),60);assert.equal(normalizeAudioDelay('0'),0);
+ assert.equal(normalizeAudioDelay(123),120);assert.equal(normalizeAudioDelay(-129),-130);
+ assert.equal(normalizeAudioDelay(1000),500);assert.equal(normalizeAudioDelay(-1000),-500);
+ const buffer={timestamp:5,buffer:{duration:.1}};
+ assert(Math.abs(audioSchedule(buffer,5,10+.12,9).when-10.12)<1e-10);
+});
+test('continuous brightness reverses immediately after reaching either extreme',()=>{
+ let level=100;
+ level=brightnessAfterMovement(level,-1000,400);assert.equal(level,150);
+ level=brightnessAfterMovement(level,26,400);assert.equal(level,140);
+ level=brightnessAfterMovement(level,1000,400);assert.equal(level,20);
+ level=brightnessAfterMovement(level,-26,400);assert.equal(level,30);
 });

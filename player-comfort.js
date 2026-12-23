@@ -9,6 +9,13 @@ export function brightnessFromSwipe(start,deltaY,height){
  return normalizeBrightness(normalizeBrightness(start)-deltaY*100/distance);
 }
 
+// Keep an unrounded accumulator and clamp on every movement. Reversing at
+// either limit responds immediately without lifting the finger.
+export function brightnessAfterMovement(current,deltaY,height){
+ const distance=Math.max(150,(Number(height)||400)*.65);
+ return Math.max(BRIGHTNESS_MIN,Math.min(BRIGHTNESS_MAX,current-deltaY*100/distance));
+}
+
 // Keep the visible player's screen awake. Never hold a lock outside the player.
 // A late request is released if the player was closed while permission was pending.
 export function createScreenKeeper({request,visible=()=>true,schedule=fn=>setTimeout(fn,15000),cancel=clearTimeout}={}){
