@@ -62,18 +62,29 @@ export function labelAudioTracks(tracks){
  const counts=new Map(),seen=new Map();for(const t of resolved)counts.set(t.label,(counts.get(t.label)||0)+1);
  return resolved.map(t=>{if(counts.get(t.label)<2)return t;const n=(seen.get(t.label)||0)+1;seen.set(t.label,n);return {...t,label:t.label+' ('+n+')'};});
 }
-// Keep scheduling on the Web Audio render clock, but present video on the clock
-// of the samples reaching the output device (including Bluetooth latency).
-export function audioPresentationTime(ctx,perfNow){
+// Web Audio schedules every buffer on AudioContext.currentTime. A device
+// timestamp is just an estimate of output latency, NOT an independent clock.
+// Capture a plausible latency once per play/seek so a drifting Android
+// getOutputTimestamp() estimate can never accumulate A/V desynchronization.
+export function measuredAudioLatency(ctx,perfNow){
  const render=ctx.currentTime;
- if(ctx.state!=='running')return Math.max(0,render);
+ const reported=Math.min(1,[ctx.baseLatency,ctx.outputLatency].reduce((n,x)=>n+(Number.isFinite(x)&&x>0?x:0),0));
  try{
   const stamp=ctx.getOutputTimestamp?.(),age=(perfNow??performance.now())-stamp?.performanceTime;
-  if(Number.isFinite(stamp?.contextTime)&&stamp.contextTime>=0&&stamp.performanceTime>0&&age>=0&&age<1000)
-   return Math.max(0,Math.min(render,stamp.contextTime+age/1000));
+  if(Number.isFinite(stamp?.contextTime)&&stamp.contextTime>=0&&stamp.performanceTime>0&&age>=0&&age<1000){
+   const latency=render-(stamp.contextTime+age/1000);
+   const plausible=Math.min(1,Math.max(.35,reported+.12));
+   if(latency>=0&&latency<=plausible)return latency;
+  }
  }catch{}
- const latency=[ctx.baseLatency,ctx.outputLatency].reduce((sum,x)=>sum+(Number.isFinite(x)&&x>0?x:0),0);
- return Math.max(0,render-Math.min(1,latency));
+ return reported;
+}
+export function audioPresentationTime(ctx,perfNow){
+ return Math.max(0,ctx.currentTime-(ctx.state==='running'?measuredAudioLatency(ctx,perfNow):0));
+}
+export function createAudioRenderClock(ctx,perfNow){
+ const latency=measuredAudioLatency(ctx,perfNow);
+ return {latency,now:()=>Math.max(0,ctx.currentTime-latency)};
 }
 // Presentation timestamps stay anchored to the same media time, never to the
 // time at which an individual decoded buffer happens to arrive.
@@ -84,7 +95,7 @@ export function audioSchedule(buffer,mediaStart,clockStart,renderTime){
 }
 export function takeDueFrame(queue,time){
  let newest=null;
- while(queue.length&&queue[0].timestamp<=time+.008)newest=queue.shift();
+ while(queue.length&&queue[0].timestamp<=time+.008){newest?.close?.();newest=queue.shift();}
  return newest;
 }
 export const DEFAULT_AUDIO_DELAY=60;
@@ -94,27 +105,39 @@ export function normalizeAudioDelay(value){
 }
 // rAF runs before the next screen paint. Present slightly ahead of that paint
 // rather than waiting until the audible clock has already passed the frame.
-const DISPLAY_LEAD=.018,FRAME_QUEUE_LIMIT=4,VIDEO_REBUFFER_LAG=.12,AUDIO_REBUFFER_LAG=.24;
+const DISPLAY_LEAD=.018,VIDEO_REBUFFER_LAG=.12,AUDIO_REBUFFER_LAG=.20;
+// Limit queued sound even if the browser stops calling requestAnimationFrame.
+// The render horizon must include the actual output latency and a small
+// scheduling margin, but never seconds of audio ahead of the displayed image.
+export function audioMaySchedule(timestamp,renderMedia,displayedThrough,latency,offset=0){
+ const margin=Math.max(.30,latency+.15+Math.max(0,-offset));
+ return timestamp<=renderMedia+.4&&timestamp+offset<=displayedThrough+margin;
+}
+
 export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onEnded=()=>{},onTracks,onQuality=()=>{},quality='720',startAt=0,audioContext=null,audioDelay=DEFAULT_AUDIO_DELAY,decoderModule=null}){
  const mb=decoderModule||await loadDecoders(),source=driveRangeSource({id:item.id,size:item.size,getToken,signal,onUnauthorized});
  const input=new mb.Input({source:new mb.CustomSource(source),formats:mb.ALL_FORMATS});
  let disposed=false,generation=0,ctx=audioContext,gain,videoSink,audioSink,selected=-1,tracks=[],duration=0,first=0,position=0,base=0,clockStart=0,playing=false,loading=false,frameId=0,iterators=[],nodes=new Set(),volume=1,bufferRetries=0;
  const c=canvas.getContext('2d',{alpha:false});
  const renderNow=()=>audioSink&&ctx?ctx.currentTime:performance.now()/1000;
- let lastClock=0,syncDelay=normalizeAudioDelay(audioDelay)/1000;
- const presentationNow=()=>{const t=audioSink&&ctx?audioPresentationTime(ctx):renderNow();lastClock=Math.max(lastClock,t);return lastClock;};
+ let lastClock=0,audioClock=null,syncDelay=normalizeAudioDelay(audioDelay)/1000,releasePlayback=()=>{},diagnostics=null,recoveries=0,droppedFrames=0,videoCodec='';
+ const presentationNow=()=>{const t=audioClock?audioClock.now():renderNow();lastClock=Math.max(lastClock,t);return lastClock;};
  const current=()=>playing?clampTime(base+Math.max(0,presentationNow()-clockStart),duration):position;
  const active=g=>!disposed&&generation===g;
- function update(){if(!disposed)onUpdate({position:current(),duration,playing,loading});}
- function stop(){position=current();generation++;playing=loading=false;cancelAnimationFrame(frameId);for(const n of nodes)try{n.stop();}catch{}nodes.clear();for(const it of iterators)void it.return().catch(()=>{});iterators=[];update();}
- function draw(frame){if(!frame)return;const f=frame.canvas;if(canvas.width!==f.width||canvas.height!==f.height){canvas.width=f.width;canvas.height=f.height;}c.drawImage(f,0,0);}
+ function update(){if(!disposed)onUpdate({position:current(),duration,playing,loading,sync:diagnostics});}
+ function stop(){position=current();generation++;playing=loading=false;cancelAnimationFrame(frameId);releasePlayback();releasePlayback=()=>{};for(const n of nodes)try{n.stop();}catch{}nodes.clear();for(const it of iterators)void it.return().catch(()=>{});iterators=[];update();}
+ function draw(frame){if(!frame)return;try{
+  if(canvas.width!==dimensions.width||canvas.height!==dimensions.height){canvas.width=dimensions.width;canvas.height=dimensions.height;}
+  frame.drawWithFit(c,{fit:'contain'});
+ }finally{frame.close();}
+ }
  function error(err){stop();onError(err?.message||'No fue posible reproducir este archivo.');}
  function dispose(){if(disposed)return;stop();disposed=true;input.dispose();source.dispose();if(gain)try{gain.disconnect();}catch{}if(ctx&&!audioContext)void ctx.close().catch(()=>{});}
- let video,originalWidth,originalHeight,currentQuality=normalizeQuality(quality);
- function applyQuality(mode){const dimensions=qualityDimensions(originalWidth,originalHeight,mode),sink=new mb.CanvasSink(video,{...dimensions,fit:'contain',poolSize:FRAME_QUEUE_LIMIT+2});videoSink=sink;currentQuality=mode;onQuality({mode,original:{width:originalWidth,height:originalHeight},current:dimensions});}
+ let video,originalWidth,originalHeight,dimensions,currentQuality=normalizeQuality(quality);
+ function applyQuality(mode){dimensions=qualityDimensions(originalWidth,originalHeight,mode);videoSink=new mb.VideoSampleSink(video);currentQuality=mode;onQuality({mode,original:{width:originalWidth,height:originalHeight},current:dimensions});}
  try{
   video=await input.getPrimaryVideoTrack();if(!video)throw Error('No se encontró una pista de vídeo.');
-  const codec=await video.getCodec();if(!await video.canDecode())throw Error('Códec de vídeo no compatible con este dispositivo: '+(codec||'desconocido')+'.');
+  const codec=videoCodec=await video.getCodec();if(!await video.canDecode())throw Error('Códec de vídeo no compatible con este dispositivo: '+(codec||'desconocido')+'.');
   const audio=await input.getAudioTracks();
   tracks=labelAudioTracks(await Promise.all(audio.map(async(track,index)=>({track,index,codec:await track.getCodec(),language:await track.getLanguageCode(),name:await track.getName(),supported:await track.canDecode().catch(()=>false)}))));
   const available=tracks.filter(t=>t.supported);if(tracks.length&&!available.length)throw Error('Ninguna pista de audio es compatible: '+tracks.map(t=>t.codec||'desconocido').join(', ')+'.');
@@ -134,28 +157,35 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
   try{
    if(audioSink){if(!ctx)ctx=primeAudioContext();if(!ctx)throw Error('Audio no disponible en este navegador.');if(!gain){gain=ctx.createGain();gain.gain.value=volume;gain.connect(ctx.destination);}if(ctx.state!=='running'){await Promise.race([ctx.resume(),delay(1400)]);if(ctx.state!=='running')throw Error('Toca reproducir para activar el audio.');}}
    if(!active(g))return;
-   const timestamp=first+position,vi=videoSink.canvases(timestamp),ai=audioSink?.buffers(timestamp);iterators=[vi,...(ai?[ai]:[])];
-   // Warm both decoders before starting either clock. Buffers and canvases
+   const timestamp=first+position,vi=videoSink.samples(timestamp),ai=audioSink?.buffers(timestamp);iterators=[vi,...(ai?[ai]:[])];
+   // Warm both decoders before starting the clock. Buffers and decoded frames
    // stay bounded even when the network is fast or playback is paused.
-   const queue=[],audioQueue=[];
-   let videoDone=false,audioDone=!ai,videoEnd=timestamp,audioEnd=ai?timestamp:Infinity;
-   const addFrame=f=>{queue.push(f);videoEnd=Math.max(videoEnd,f.timestamp+f.duration);};
+   const queue=[],audioQueue=[],waiters=new Set();
+   const frameLimit=originalWidth*originalHeight>1920*1080?4:6;
+   const waitForTick=()=>new Promise(resolve=>waiters.add(resolve));
+   const wake=()=>{for(const resolve of waiters)resolve();waiters.clear();};
+   releasePlayback=()=>{for(const frame of queue)frame.close();queue.length=0;audioQueue.length=0;wake();};
+   let videoDone=false,audioDone=!ai,videoEnd=timestamp,audioEnd=ai?timestamp:Infinity,shownTime=null,shownEnd=timestamp;
+   const addFrame=f=>{queue.push(f);videoEnd=Math.max(videoEnd,f.timestamp+Math.max(0,f.duration||0));};
+   const present=f=>{shownTime=f.timestamp;shownEnd=f.timestamp+Math.max(0,f.duration||0);draw(f);};
+   // A held frame is valid until the next known presentation timestamp.
+   const displayedThrough=()=>Math.max(shownEnd,queue[0]?.timestamp??shownEnd);
+   const countDue=(time)=>{let n=0;for(const frame of queue){if(frame.timestamp>time+.008)break;n++;}return n;};
    await Promise.all([
-    (async()=>{while(active(g)&&queue.length<FRAME_QUEUE_LIMIT){const r=await vi.next();if(!active(g))return;if(r.done){videoDone=true;break;}addFrame(r.value);}})(),
+    (async()=>{while(active(g)&&queue.length<Math.min(frameLimit,3)){const r=await vi.next();if(!active(g)){r.value?.close?.();return;}if(r.done){videoDone=true;break;}addFrame(r.value);}})(),
     (async()=>{if(!ai)return;while(active(g)&&audioQueue.length<24){const r=await ai.next();if(!active(g))return;if(r.done){audioDone=true;break;}audioQueue.push(r.value);if(r.value.timestamp+r.value.buffer.duration>=timestamp+.3)break;}})()
    ]);
    if(!active(g))return;
    if(!queue.length)throw Error('No se encontraron más fotogramas.');
-   const initial=takeDueFrame(queue,timestamp);if(initial)draw(initial);
+   const initial=takeDueFrame(queue,timestamp);if(initial)present(initial);
    const soundOffset=ai?syncDelay:0;
-   base=position;lastClock=0;clockStart=renderNow()+.25+Math.max(0,-soundOffset);loading=false;playing=true;
-   const absolute=()=>first+current();
+   base=position;lastClock=0;audioClock=ai?createAudioRenderClock(ctx):null;clockStart=renderNow()+.25+Math.max(0,-soundOffset);loading=false;playing=true;
    function bufferWarning(){
     if(!active(g))return;
-    const p=clampTime(Math.max(base,Math.min(current(),audioEnd-first+soundOffset,videoEnd-first)-.06),duration);
+    const p=clampTime(Math.max(base,Math.min(current(),audioEnd-first+soundOffset,displayedThrough()-first)-.04),duration);
     stop();position=p;
     if(bufferRetries>=2){onStatus('Reproducción pausada para mantener audio e imagen sincronizados. Pulsa reproducir para continuar.');update();return;}
-    bufferRetries++;const retry=generation;loading=true;onStatus('Sincronizando audio y vídeo…');update();
+    bufferRetries++;recoveries++;const retry=generation;loading=true;onStatus('Sincronizando audio y vídeo…');update();
     void delay(650*bufferRetries).then(()=>{if(active(retry)){loading=false;void play();}});
    }
    async function audioLoop(){
@@ -164,7 +194,8 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
      let b=audioQueue.shift();
      if(!b){if(audioDone)return;const result=await ai.next();if(!active(g))return;if(result.done){audioDone=true;return;}b=result.value;}
      // Use the render clock here: the device-output clock is only for showing frames.
-     while(active(g)&&b.timestamp>timestamp+Math.max(0,renderNow()-clockStart-soundOffset)+3)await delay(40);
+     while(active(g)&&!audioMaySchedule(b.timestamp,timestamp+Math.max(0,renderNow()-clockStart-soundOffset),
+      videoDone&&!queue.length?Infinity:displayedThrough(),audioClock.latency,soundOffset))await waitForTick();
      if(!active(g))return;
      const schedule=audioSchedule(b,timestamp,clockStart+soundOffset,renderNow());
      if(schedule.late>.12&&schedule.end>timestamp){bufferWarning();return;}
@@ -176,32 +207,39 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
    }
    async function videoLoop(){
     while(active(g)&&!videoDone){
-     // Backpressure: only keep a few frames ahead; CanvasSink reuses its pool.
-     if(queue.length>=FRAME_QUEUE_LIMIT){await delay(8);continue;}
-     const result=await vi.next();if(!active(g))return;
+     // Queue decoded samples, not intermediate canvases. Paint only the
+     // one that will actually be displayed, and close discarded VideoFrames.
+     if(queue.length>=frameLimit){await waitForTick();continue;}
+     const result=await vi.next();if(!active(g)){result.value?.close?.();return;}
      if(result.done){videoDone=true;return;}addFrame(result.value);
     }
    }
    let lastUIUpdate=-Infinity;
    const tick=()=>{
     if(!active(g)||!playing)return;
+    try{
     const positionNow=current(),time=first+positionNow;
     // Never draw a backlog one by one. Present at most the newest due frame.
+    const dueCount=countDue(time+DISPLAY_LEAD);
     const due=takeDueFrame(queue,time+DISPLAY_LEAD);
-    if(due&&due.timestamp+due.duration>=time-.10)draw(due);
+    if(due){droppedFrames+=Math.max(0,dueCount-1);present(due);}
+    const lag=Math.max(0,time-displayedThrough());
+    if(audioClock)diagnostics={videoCodec,audioCodec:tracks[selected]?.codec||'',position:positionNow,frameTime:shownTime===null?null:shownTime-first,
+      lagMs:Math.round(lag*1000),latencyMs:Math.round(audioClock.latency*1000),droppedFrames,recoveries,renderedAheadMs:Math.round((audioEnd-time+soundOffset)*1000),quality:currentQuality};
     if(positionNow>=duration-.04&&presentationNow()-clockStart>=duration-base+Math.max(0,soundOffset)-.01){stop();position=duration;onStatus('Reproducción terminada');update();onEnded();return;}
     if(positionNow-base>12)bufferRetries=0;
-    if((!audioDone&&time-soundOffset>audioEnd+AUDIO_REBUFFER_LAG)||(!videoDone&&time>videoEnd+VIDEO_REBUFFER_LAG)){bufferWarning();return;}
-    const uiNow=performance.now();if(uiNow-lastUIUpdate>=120){lastUIUpdate=uiNow;update();}frameId=requestAnimationFrame(tick);
+    if((!audioDone&&time-soundOffset>audioEnd+AUDIO_REBUFFER_LAG)||(!(videoDone&&!queue.length)&&(lag>VIDEO_REBUFFER_LAG||time>videoEnd+VIDEO_REBUFFER_LAG))){bufferWarning();return;}
+    const uiNow=performance.now();if(uiNow-lastUIUpdate>=120){lastUIUpdate=uiNow;update();}wake();frameId=requestAnimationFrame(tick);
+    }catch(err){if(active(g))error(err);}
    };
    onStatus('Reproduciendo');void audioLoop().catch(e=>{if(active(g))error(e)});void videoLoop().catch(e=>{if(active(g))error(e)});if(active(g))tick();
   }catch(err){if(active(g))error(err);}
  }
- async function seek(value){const resume=playing||loading;stop();position=clampTime(value,duration);update();if(resume)await play();else{const g=generation;onStatus('Buscando…');try{const f=await videoSink.getCanvas(first+Math.min(position,Math.max(0,duration-.05)));if(active(g)){draw(f);onStatus('En pausa');}}catch(err){if(active(g))error(err);}}}
+ async function seek(value){const resume=playing||loading;stop();position=clampTime(value,duration);update();if(resume)await play();else{const g=generation;onStatus('Buscando…');try{const f=await videoSink.getSample(first+Math.min(position,Math.max(0,duration-.05)));if(active(g)){draw(f);onStatus('En pausa');}else f?.close?.();}catch(err){if(active(g))error(err);}}}
  async function selectQuality(value){
   const mode=normalizeQuality(value);if(disposed||mode===currentQuality)return;
   const resume=playing||loading;stop();const g=generation;
-  try{applyQuality(mode);if(resume)await play();else{onStatus('Ajustando resolución…');const f=await videoSink.getCanvas(first+Math.min(position,Math.max(0,duration-.05)));if(active(g)){draw(f);onStatus('En pausa');}}}
+  try{applyQuality(mode);if(resume)await play();else{onStatus('Ajustando resolución…');const f=await videoSink.getSample(first+Math.min(position,Math.max(0,duration-.05)));if(active(g)){draw(f);onStatus('En pausa');}else f?.close?.();}}
   catch(err){if(active(g))error(err);}
  }
  async function setAudioDelay(value){

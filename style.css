@@ -301,3 +301,5 @@ dialog{background:#fff;color:var(--text);border:1px solid var(--border);box-shad
 .audio-delay-setting small{font-size:11px;color:#c5bad5}
 .sync-reset{align-self:flex-start;margin-top:-12px;padding:5px 9px;border:1px solid #9b81d65e;border-radius:8px;background:transparent;color:#d5baff;font:inherit;font-size:12px;cursor:pointer}
 @media(orientation:landscape) and (max-height:520px){#videoChrome:not(.cinema-controls-hidden) ~ .cinema-next-prompt{bottom:calc(94px + env(safe-area-inset-bottom))}.cinema-next-prompt{padding:10px 14px}}
+
+.sync-diagnostics{padding:10px 0;color:#d5cbe7;font-size:12px;border-top:1px solid #ffffff20}.sync-diagnostics summary{cursor:pointer;font-weight:650}.sync-diagnostics pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;margin:12px 0 18px;color:#e9ddff}.sync-diagnostics .sync-reset{margin-top:0}
