@@ -242,3 +242,75 @@ test('real playback loop keeps video and audio on the same media timeline for 12
  }finally{player?.dispose();await settle();globalThis.requestAnimationFrame=previousRAF;globalThis.cancelAnimationFrame=previousCancel;}
  assert.equal(created,closed,'all native video frames released on pause/dispose');
 });
+
+import {readFile} from 'node:fs/promises';
+import * as mb from 'mediabunny';
+import {remuxAvcAac,nativeMime,bufferedRange} from './native-player.js';
+test('native MIME is restricted to AVC/AAC and buffered seeking checks the actual range',()=>{
+ assert.equal(nativeMime('avc1.640028','mp4a.40.2'),'video/mp4; codecs="avc1.640028, mp4a.40.2"');
+ assert.equal(nativeMime('hev1.1','mp4a.40.2'),'');assert.equal(nativeMime('avc1.640028','ac-3'),'');
+ const ranges={length:2,start:i=>[0,20][i],end:i=>[6,26][i]};
+ assert.deepEqual(bufferedRange(ranges,23),{start:20,end:26});assert.equal(bufferedRange(ranges,14),null);
+});
+test('real MKV AVC/AAC packets remux into native fragmented MP4 without re-encoding, including seek',async()=>{
+ const bytes=await readFile(new URL('./test-fixtures/avc-aac.mkv',import.meta.url));
+ const input=new mb.Input({source:new mb.BlobSource(new Blob([bytes])),formats:mb.ALL_FORMATS});
+ try{
+  const video=await input.getPrimaryVideoTrack(),audio=await input.getPrimaryAudioTrack(),first=await input.getFirstTimestamp([video,audio]);
+  for(const startAt of [0,3.4]){
+   const chunks=[];await remuxAvcAac({mb,video,audio,first,startAt,signal:new AbortController().signal,onBytes:data=>chunks.push(data)});
+   assert(chunks.length>=4);assert.equal(Buffer.from(chunks[0]).toString('ascii',4,8),'ftyp');assert.equal(Buffer.from(chunks[1]).toString('ascii',4,8),'moov');
+   const remuxed=new mb.Input({source:new mb.BlobSource(new Blob(chunks)),formats:mb.ALL_FORMATS});
+   try{
+    const v=await remuxed.getPrimaryVideoTrack(),a=await remuxed.getPrimaryAudioTrack();assert.equal(await v.getCodec(),'avc');assert.equal(await a.getCodec(),'aac');
+    const sourceVs=new mb.EncodedPacketSink(video),sourceAs=new mb.EncodedPacketSink(audio);
+    const key=await sourceVs.getKeyPacket(first+startAt,{verifyKeyPackets:true})||await sourceVs.getFirstPacket({verifyKeyPackets:true});
+    const ap=await sourceAs.getPacket(key.timestamp)||await sourceAs.getFirstPacket();
+    const outV=new mb.EncodedPacketSink(v),outA=new mb.EncodedPacketSink(a);
+    assert.deepEqual((await outV.getFirstPacket()).data,key.data);
+    assert.deepEqual((await outA.getFirstPacket()).data,ap.data);
+    // Remux must keep the timebase across the entire remaining segment.
+    for(const [before,after] of [[sourceVs.packets(key),outV.packets()],[sourceAs.packets(ap),outA.packets()]]){
+     let initial=null,count=0;for await(const packet of before){const next=await after.next();assert(!next.done);const difference=next.value.timestamp-(packet.timestamp-first);if(initial===null)initial=difference;assert(Math.abs(initial-difference)<.003,'no cumulative timestamp drift during remux');assert.deepEqual(next.value.data,packet.data);count++;}
+     assert(count>10);assert((await after.next()).done);
+    }
+   }finally{remuxed.dispose();}
+  }
+ }finally{input.dispose();}
+});
+
+import {createNativeController} from './native-player.js';
+test('native session appends real fragments, starts at requested time and revokes old blob URLs when seeking',async()=>{
+ const bytes=await readFile(new URL('./test-fixtures/avc-aac.mkv',import.meta.url));
+ const input=new mb.Input({source:new mb.BlobSource(new Blob([bytes])),formats:mb.ALL_FORMATS});
+ const originalMS=globalThis.MediaSource,createURL=URL.createObjectURL,revokeURL=URL.revokeObjectURL;
+ const urls=new Map(),revoked=[],appended=[],updates=[],failures=[];let uid=0,controller;
+ const empty={length:0,start(){return 0},end(){return 0}};
+ class BufferMock extends EventTarget{
+  buffered=empty;updating=false;
+  appendBuffer(data){const box=Buffer.from(data).toString('ascii',4,8);appended.push(box);this.updating=true;queueMicrotask(()=>{if(box==='mdat')this.buffered={length:1,start(){return 0},end(){return 6.1}};this.updating=false;this.dispatchEvent(new Event('updateend'));});}
+  remove(){this.dispatchEvent(new Event('updateend'));}
+ }
+ class MediaSourceMock extends EventTarget{
+  readyState='closed';duration=0;addSourceBuffer(){this.sb=new BufferMock();return this.sb;}
+  endOfStream(){this.readyState='ended';}
+ }
+ class MediaMock extends EventTarget{
+  currentTime=0;volume=1;paused=true;error=null;
+  set src(url){this.ms=urls.get(url);const ms=this.ms;queueMicrotask(()=>{ms.readyState='open';ms.dispatchEvent(new Event('sourceopen'));});}
+  get buffered(){return this.ms?.sb?.buffered||empty;}
+  async play(){this.paused=false;if(this.buffered.length)this.dispatchEvent(new Event('playing'));}
+  pause(){this.paused=true;this.dispatchEvent(new Event('pause'));}
+  removeAttribute(){this.ms=null;}load(){}
+ }
+ globalThis.MediaSource=MediaSourceMock;URL.createObjectURL=ms=>{const url='blob:local-test-'+(++uid);urls.set(url,ms);return url;};
+ URL.revokeObjectURL=url=>{revoked.push(url);urls.delete(url);};
+ try{
+  const video=await input.getPrimaryVideoTrack(),audio=await input.getPrimaryAudioTrack(),first=await input.getFirstTimestamp([video,audio]),media=new MediaMock();
+  controller=createNativeController({mb,video,tracks:[{track:audio,index:0,codec:'aac',nativeSupported:true,mime:'video/mp4',supported:true}],selected:0,media,first,duration:6,startAt:2.3,mime:'video/mp4',onUpdate:d=>updates.push(d),onStatus(){},onEnded(){},onFailure:e=>failures.push(e)});
+  controller.play();for(let i=0;i<200&&!updates.some(d=>d.playing&&!d.loading);i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(failures.length,0);assert.equal(controller.position,2.3);assert(updates.some(d=>d.playing&&!d.loading));assert(appended.includes('moof')&&appended.includes('mdat'));
+  controller.pause();assert.equal(controller.playing,false);controller.seek(3.5);assert.equal(controller.position,3.5);assert.equal(uid,1,'buffered seek keeps same stream');
+  controller.dispose();assert.equal(urls.size,0);assert.equal(revoked.length,1);
+ }finally{controller?.dispose();input.dispose();globalThis.MediaSource=originalMS;URL.createObjectURL=createURL;URL.revokeObjectURL=revokeURL;}
+});

@@ -303,3 +303,5 @@ dialog{background:#fff;color:var(--text);border:1px solid var(--border);box-shad
 @media(orientation:landscape) and (max-height:520px){#videoChrome:not(.cinema-controls-hidden) ~ .cinema-next-prompt{bottom:calc(94px + env(safe-area-inset-bottom))}.cinema-next-prompt{padding:10px 14px}}
 
 .sync-diagnostics{padding:10px 0;color:#d5cbe7;font-size:12px;border-top:1px solid #ffffff20}.sync-diagnostics summary{cursor:pointer;font-weight:650}.sync-diagnostics pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;margin:12px 0 18px;color:#e9ddff}.sync-diagnostics .sync-reset{margin-top:0}
+
+.cinema-stage #videoNative{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:center;filter:brightness(var(--video-brightness,1));touch-action:none;pointer-events:none}.cinema-stage[data-fit="contain"] #videoNative{object-fit:contain}.cinema-stage[data-fit="fill"] #videoNative{object-fit:fill}.cinema-stage[data-fit="scale-down"] #videoNative{object-fit:scale-down}

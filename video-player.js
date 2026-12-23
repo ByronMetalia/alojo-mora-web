@@ -1,3 +1,4 @@
+import {nativeMime,createNativeController} from './native-player.js?v=20261222-native1';
 // Authenticated, bounded random access. Never put OAuth tokens in a URL or persistent storage.
 export const CHUNK_SIZE=2*1024*1024;
 function retryDelay(ms,signal){return new Promise((resolve,reject)=>{if(signal.aborted){reject(new DOMException('Cancelado','AbortError'));return;}const cancel=()=>{clearTimeout(timer);reject(new DOMException('Cancelado','AbortError'));};const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve();},ms);signal.addEventListener('abort',cancel,{once:true});});}
@@ -114,10 +115,10 @@ export function audioMaySchedule(timestamp,renderMedia,displayedThrough,latency,
  return timestamp<=renderMedia+.4&&timestamp+offset<=displayedThrough+margin;
 }
 
-export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onEnded=()=>{},onTracks,onQuality=()=>{},quality='720',startAt=0,audioContext=null,audioDelay=DEFAULT_AUDIO_DELAY,decoderModule=null}){
+export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onEnded=()=>{},onTracks,onQuality=()=>{},quality='720',startAt=0,audioContext=null,audioDelay=DEFAULT_AUDIO_DELAY,decoderModule=null,nativeElement=null,preferNative=true,onMode=()=>{}}){
  const mb=decoderModule||await loadDecoders(),source=driveRangeSource({id:item.id,size:item.size,getToken,signal,onUnauthorized});
  const input=new mb.Input({source:new mb.CustomSource(source),formats:mb.ALL_FORMATS});
- let disposed=false,generation=0,ctx=audioContext,gain,videoSink,audioSink,selected=-1,tracks=[],duration=0,first=0,position=0,base=0,clockStart=0,playing=false,loading=false,frameId=0,iterators=[],nodes=new Set(),volume=1,bufferRetries=0;
+ let native=null,nativeAllowed=preferNative,disposed=false,generation=0,ctx=audioContext,gain,videoSink,audioSink,selected=-1,tracks=[],duration=0,first=0,position=0,base=0,clockStart=0,playing=false,loading=false,frameId=0,iterators=[],nodes=new Set(),volume=1,bufferRetries=0;
  const c=canvas.getContext('2d',{alpha:false});
  const renderNow=()=>audioSink&&ctx?ctx.currentTime:performance.now()/1000;
  let lastClock=0,audioClock=null,syncDelay=normalizeAudioDelay(audioDelay)/1000,releasePlayback=()=>{},diagnostics=null,recoveries=0,droppedFrames=0,videoCodec='';
@@ -132,8 +133,29 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
  }finally{frame.close();}
  }
  function error(err){stop();onError(err?.message||'No fue posible reproducir este archivo.');}
- function dispose(){if(disposed)return;stop();disposed=true;input.dispose();source.dispose();if(gain)try{gain.disconnect();}catch{}if(ctx&&!audioContext)void ctx.close().catch(()=>{});}
+ function dispose(){if(disposed)return;native?.dispose();native=null;stop();disposed=true;if(nativeElement)nativeElement.hidden=true;canvas.hidden=false;input.dispose();source.dispose();if(gain)try{gain.disconnect();}catch{}if(ctx&&!audioContext)void ctx.close().catch(()=>{});}
  let video,originalWidth,originalHeight,dimensions,currentQuality=normalizeQuality(quality);
+ function showCanvas(){
+  if(nativeElement)nativeElement.hidden=true;canvas.hidden=false;onMode('compatible');
+ }
+ function deactivateNative(p){
+  if(native){native.dispose();native=null;}position=clampTime(p,duration);showCanvas();update();
+ }
+ async function activateNative(){
+  if(!nativeAllowed||!nativeElement||typeof MediaSource==='undefined'||currentQuality!=='original'||videoCodec!=='avc'||tracks[selected]?.codec!=='aac'||disposed)return false;
+  try{
+   const codec=await video.getCodecParameterString();
+   for(const t of tracks){
+    t.mime=t.codec==='aac'?nativeMime(codec,await t.track.getCodecParameterString()):'';
+    t.nativeSupported=!!t.mime&&MediaSource.isTypeSupported(t.mime);
+   }
+   if(disposed||signal?.aborted||currentQuality!=='original'||!tracks[selected].nativeSupported)return false;
+   native=createNativeController({mb,video,tracks,selected,media:nativeElement,first,duration,startAt:position,mime:tracks[selected].mime,signal,onUpdate,onStatus,onEnded,
+    onTracks,onFailure:(err,p,resume)=>{if(disposed||!native)return;nativeAllowed=false;deactivateNative(p);onStatus('Motor nativo no disponible. Recuperando con el reproductor compatible…');if(resume)void play();}});
+   native.setVolume(volume);canvas.hidden=true;nativeElement.hidden=false;onMode('native');return true;
+  }catch{return false;}
+ }
+
  function applyQuality(mode){dimensions=qualityDimensions(originalWidth,originalHeight,mode);videoSink=new mb.VideoSampleSink(video);currentQuality=mode;onQuality({mode,original:{width:originalWidth,height:originalHeight},current:dimensions});}
  try{
   video=await input.getPrimaryVideoTrack();if(!video)throw Error('No se encontró una pista de vídeo.');
@@ -148,7 +170,7 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
   if(selected>=0)audioSink=new mb.AudioBufferSink(tracks[selected].track);
   position=clampTime(startAt,duration);if(position>=duration-1)position=0;
   onTracks(tracks.map(({index,label,supported})=>({index,label,supported})),selected);
-  onStatus('Listo · '+(codec||item.format)+(selected>=0?' / '+tracks[selected].codec:''));update();
+  if(await activateNative())onStatus('Listo · motor nativo');else{showCanvas();onStatus('Listo · '+(codec||item.format)+(selected>=0?' / '+tracks[selected].codec:''));}update();
  }catch(err){dispose();throw err;}
  async function play(){
   if(disposed||playing||loading)return;if(position>=duration-.1)position=0;
@@ -238,8 +260,9 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
  async function seek(value){const resume=playing||loading;stop();position=clampTime(value,duration);update();if(resume)await play();else{const g=generation;onStatus('Buscando…');try{const f=await videoSink.getSample(first+Math.min(position,Math.max(0,duration-.05)));if(active(g)){draw(f);onStatus('En pausa');}else f?.close?.();}catch(err){if(active(g))error(err);}}}
  async function selectQuality(value){
   const mode=normalizeQuality(value);if(disposed||mode===currentQuality)return;
-  const resume=playing||loading;stop();const g=generation;
-  try{applyQuality(mode);if(resume)await play();else{onStatus('Ajustando resolución…');const f=await videoSink.getSample(first+Math.min(position,Math.max(0,duration-.05)));if(active(g)){draw(f);onStatus('En pausa');}else f?.close?.();}}
+  const resume=native?native.playing:playing||loading;
+  if(native)deactivateNative(native.position);else stop();const g=generation;
+  try{applyQuality(mode);if(await activateNative()){if(resume)native.play();else update();return;}if(resume)await play();else{onStatus('Ajustando resolución…');const f=await videoSink.getSample(first+Math.min(position,Math.max(0,duration-.05)));if(active(g)){draw(f);onStatus('En pausa');}else f?.close?.();}}
   catch(err){if(active(g))error(err);}
  }
  async function setAudioDelay(value){
@@ -247,7 +270,15 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
   const resume=playing||loading;if(resume)stop();syncDelay=next;
   if(resume)await play();
  }
- return {play,selectQuality,setAudioDelay,pause(){stop();onStatus('En pausa');},seek,dispose,get position(){return current()},get duration(){return duration},get playing(){return playing||loading},setVolume(v){volume=Math.max(0,Math.min(1,Number(v)||0));if(gain)gain.gain.value=volume;},async selectAudio(index){const t=tracks.find(x=>x.index===Number(index)&&x.supported);if(!t)return;const resume=playing||loading;stop();selected=t.index;audioSink=new mb.AudioBufferSink(t.track);if(resume)await play();else onStatus('Audio: '+t.label);}};
+ return {play(){return native?native.play():play();},selectQuality,setAudioDelay(value){if(!native)return setAudioDelay(value);},
+  pause(){if(native){native.pause();return;}stop();onStatus('En pausa');},seek(value){return native?native.seek(value):seek(value);},dispose,
+  get position(){return native?native.position:current()},get duration(){return duration},get playing(){return native?native.playing:playing||loading},
+  setVolume(v){volume=Math.max(0,Math.min(1,Number(v)||0));if(gain)gain.gain.value=volume;native?.setVolume(volume);},
+  async selectAudio(index){const t=tracks.find(x=>x.index===Number(index)&&x.supported);if(!t)return;
+    const resume=native?native.playing:playing||loading;
+    if(native){if(await native.selectAudio(t.index)){selected=t.index;audioSink=new mb.AudioBufferSink(t.track);return;}deactivateNative(native.position);}else stop();
+    selected=t.index;audioSink=new mb.AudioBufferSink(t.track);if(resume)await play();else onStatus('Audio: '+t.label);
+  }};
 }
 
 // One still from a short, bounded read. No audio decoding and no persistent media file.
