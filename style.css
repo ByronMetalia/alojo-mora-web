@@ -410,3 +410,23 @@ input:not([type=range]):not([type=checkbox]):not([type=radio]),textarea,[content
 button,a,.cinema{touch-action:pan-x pan-y}
 input[type=range]{touch-action:none}
 img,svg{-webkit-user-drag:none}
+
+/* Film catalog: portrait covers, independent cinematic detail, no episode controls. */
+.movie-grid{grid-template-columns:repeat(auto-fill,minmax(155px,210px));align-items:start}
+.movie-card{position:relative;min-width:0}
+.movie-card .fav-button{top:9px;right:9px;background:#18132bb8;color:white;border-color:#ffffff42}
+.movie-card .fav-button.active{background:#6441d9;color:white}
+.movie-details h3{font-size:18px;color:white;margin:18px 0 0}
+.movie-details>p{margin-top:8px}
+.movie-facts{margin:18px 0;display:grid;gap:12px;font-size:13px}
+.movie-facts>div{display:grid;grid-template-columns:minmax(95px,115px) minmax(0,1fr);gap:12px}
+.movie-facts dt{color:#b9afcd;font-weight:600}
+.movie-facts dd{margin:0;line-height:1.5;overflow-wrap:anywhere;color:#f5efff}
+.feature-movie.movie-poster-only .feature-art img{object-fit:contain;object-position:center top}
+@media(max-width:600px){
+ .movie-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
+ .feature-movie .feature-art{height:100%;bottom:0}
+ .feature-movie .feature-art img{object-position:center top}
+ .feature-movie .feature-copy{padding-top:clamp(270px,78vw,390px)}
+ .movie-details{padding-inline:18px}
+}

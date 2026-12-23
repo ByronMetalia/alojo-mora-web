@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261222-music2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./movie-metadata.js?v=20261223-movies1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261222-music2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -102,8 +102,8 @@ test('recent history keeps ten latest unfinished videos and uses cached series a
   const prefs=Object.fromEntries(snap.sections.movies.map((m,i)=>[m.id,{videoPosition:20,videoDuration:100,videoUpdatedAt:i+1}]));
   prefs[snap.sections.movies[0].id]={videoPosition:100,videoDuration:100,videoUpdatedAt:100};prefs[ep.id]={videoPosition:22,videoDuration:100,videoUpdatedAt:99};persisted.set(ns+'preferences',prefs);
   persisted.set(ns+'series-meta:'+ep.group,{poster:'https://static.tvmaze.com/uploads/images/medium_portrait/1/2.jpg',link:'https://www.tvmaze.com/shows/1'});
-  const cachedStart=network.length;await boot();await until(()=>el('login').hidden&&el('resumeList').innerHTML.includes('Serie de ejemplo'));
-  assert.equal((el('resumeList').innerHTML.match(/data-resume="/g)||[]).length,10);assert.match(el('resumeList').innerHTML,/Película reciente 11/);assert.doesNotMatch(el('resumeList').innerHTML,/RECENT_MOVIE_00000/);assert.equal(el('homeResume').hidden,false);await until(()=>{el('homeBtn').onclick();return el('resumeList').innerHTML.includes('https://static.tvmaze.com/uploads/images/medium_portrait/1/2.jpg')});assert.match(el('resumeList').innerHTML,/resume-poster/);assert.equal(network.length,cachedStart,'cached home should not read Drive for movie stills until reconnected');sectionClick('movies');contextClick('filter','watching');assert.equal(el('mediaHeading').textContent,'Películas en curso');assert.doesNotMatch(el('mediaGrid').innerHTML,/RECENT_MOVIE_00000/);assert.match(el('mediaGrid').innerHTML,/RECENT_MOVIE_00011/);el('mediaReset').onclick();assert.match(el('mediaGrid').innerHTML,/RECENT_MOVIE_00000/);
+  const cachedStart=network.filter(p=>p.startsWith('/drive/v3/')).length;await boot();await until(()=>el('login').hidden&&el('resumeList').innerHTML.includes('Serie de ejemplo'));
+  assert.equal((el('resumeList').innerHTML.match(/data-resume="/g)||[]).length,10);assert.match(el('resumeList').innerHTML,/Película reciente 11/);assert.doesNotMatch(el('resumeList').innerHTML,/RECENT_MOVIE_00000/);assert.equal(el('homeResume').hidden,false);await until(()=>{el('homeBtn').onclick();return el('resumeList').innerHTML.includes('https://static.tvmaze.com/uploads/images/medium_portrait/1/2.jpg')});assert.match(el('resumeList').innerHTML,/resume-poster/);assert.equal(network.filter(p=>p.startsWith('/drive/v3/')).length,cachedStart,'cached home should not read Drive for movie stills until reconnected');sectionClick('movies');contextClick('filter','watching');assert.equal(el('mediaHeading').textContent,'Películas en curso');assert.doesNotMatch(el('mediaGrid').innerHTML,/RECENT_MOVIE_00000/);assert.match(el('mediaGrid').innerHTML,/RECENT_MOVIE_00011/);el('mediaReset').onclick();assert.match(el('mediaGrid').innerHTML,/RECENT_MOVIE_00000/);
  }finally{files[movie]=previousMovies;}
 });
 
@@ -258,4 +258,21 @@ test('music hierarchy, saved cover fallback, playback after Google reconnect, qu
   history.back();assert.match(el('mediaGrid').innerHTML,/Discografía/);history.back();assert.match(el('mediaGrid').innerHTML,/Artistas/);sectionClick('books');assert.equal(el('musicAudio').paused,false,'audio continues while browsing');
   el('musicMiniPlay').onclick();assert.equal(el('musicAudio').paused,true);el('musicStop').onclick();assert.equal(el('musicMini').hidden,true);
  }finally{files[music]=old;delete files[artist];delete files[album];delete files[secondAlbum];}
+});
+
+test('film catalog shows matched portrait, cinematic metadata, play and caches the fiche per account',async()=>{
+ storage.clear();persisted.clear();extra=false;
+ const oldMovies=files[movie],id='FILM_FICHE_TEST_12345';
+ files[movie]=[{id,name:'Example Film (2024).mkv',mimeType:'video/x-matroska'}];
+ try{
+  await boot(books);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));
+  const previousFetch=globalThis.fetch,seed={id:'tt1234567',type:'movie',name:'Example Film',releaseInfo:'2024',poster:'https://images.metahub.space/poster/medium/tt1234567/img'};
+  globalThis.fetch=async(raw,opts)=>{const u=new URL(raw);if(u.hostname==='v3-cinemeta.strem.io')return new Response(JSON.stringify(u.pathname.includes('/catalog/')?{metas:[seed]}:{meta:{...seed,background:'https://image.tmdb.org/t/p/original/sample.jpg',description:'Test plot',runtime:'97 min',genres:['Drama'],director:['Test Director'],cast:['Test Actor']}}));return previousFetch(raw,opts);};
+  sectionClick('movies');await until(()=>el('mediaGrid').innerHTML.includes(seed.poster));
+  assert.match(el('mediaGrid').innerHTML,/movie-poster/);assert.match(el('mediaGrid').innerHTML,/2024 · 97 min/);
+  el('mediaGrid').onclick({target:{closest:s=>s==='[data-open]'?{dataset:{open:id}}:null}});
+  assert.match(el('detailBody').innerHTML,/Test plot/);assert.match(el('detailBody').innerHTML,/Test Director/);assert.match(el('detailBody').innerHTML,/image\.tmdb\.org/);assert.match(el('detailBody').innerHTML,/Reproducir/);assert.doesNotMatch(el('detailBody').innerHTML,/episode-list|Temporadas/);
+  await until(()=>[...persisted.keys()].some(k=>k.includes('movie-meta:'+id)));
+  await boot();await until(()=>el('login').hidden);sectionClick('movies');await until(()=>el('mediaGrid').innerHTML.includes(seed.poster));assert.match(el('mediaGrid').innerHTML,/97 min/);
+ }finally{files[movie]=oldMovies;}
 });

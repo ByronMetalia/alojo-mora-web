@@ -466,3 +466,39 @@ test('app disables zoom gestures and shell selection but preserves editable text
  assert.match(html,/maximum-scale=1, user-scalable=no/);
  assert.match(css,/body,body \*\{[^}]*user-select:none/);assert.match(css,/\[contenteditable=true\][^}]*user-select:text/);assert.match(css,/input\[type=range\]\{touch-action:none\}/);
 });
+
+import {movieIdentity,fetchMovieMetadata,safeMovieImage,safeMovieLink} from './movie-metadata.js';
+test('movie names remove release tags but retain legitimate titles and explicit years',()=>{
+ assert.deepEqual(movieIdentity('Example.Film.2024.1080p.WEB-DL.x264.mkv'),{name:'Example Film',year:2024,alternate:'Example Film 2024',imdb:''});
+ assert.equal(movieIdentity('[Audio Latino] Ejemplo (2023).mp4.mp4').name,'Ejemplo');
+ assert.equal(movieIdentity('1917.mkv').name,'1917');
+ assert.equal(movieIdentity('Wonder Woman 1984.mp4').alternate,'Wonder Woman 1984');
+ assert.equal(safeMovieImage('https://evil.example/cover.jpg'),'');
+ assert.equal(safeMovieImage('https://user:secret@images.metahub.space/x'),'');
+ assert.equal(safeMovieLink('https://www.imdb.com/title/tt1234567/'),'https://www.imdb.com/title/tt1234567/');
+});
+const movieJSON=body=>new Response(JSON.stringify(body),{headers:{'content-type':'application/json'}});
+test('film search requires exact movie title/year, returns poster and richer metadata; no private credentials',async()=>{
+ const seed={id:'tt1234567',name:'Example Film',type:'movie',releaseInfo:'2024',poster:'https://images.metahub.space/poster/medium/tt1234567/img'};
+ const fetcher=async(raw,opts)=>{assert.equal(opts.credentials,'omit');assert.equal(opts.headers,undefined);const u=new URL(raw);
+  if(u.pathname.includes('/catalog/'))return movieJSON({metas:[seed,{...seed,id:'tt1234568',releaseInfo:'2012'},{...seed,id:'tt1234569',name:'Another Example Film'}]});
+  if(u.pathname.includes('/meta/'))return movieJSON({meta:{...seed,background:'https://image.tmdb.org/t/p/original/test.jpg',description:'Example synopsis.',genres:['Action','Drama'],runtime:'110 min',director:['Example Director'],cast:['Example Actor'],imdbRating:'7.5'}});
+  return movieJSON({});
+ };
+ const res=await fetchMovieMetadata('Example Film (2024).1080p.mkv',{fetcher});assert.equal(res.id,seed.id);assert.equal(res.runtime,110);assert.deepEqual(res.genres,['Acción','Drama']);assert.equal(res.rating,7.5);assert.equal(res.poster,seed.poster);assert.equal(res.cast[0],'Example Actor');assert.equal(res.summaryLanguage,'en');
+ assert.equal(await fetchMovieMetadata('Example Film (1999).mp4',{fetcher}),null);
+ assert.equal(await fetchMovieMetadata('Example Film.mp4',{fetcher}),null);
+});
+test('Spanish movie title resolves through Wikidata IMDb and Spanish plot; explicit IMDb fixes a match',async()=>{
+ const id='tt7654321',seed={id,type:'movie',name:'Example Movie',releaseInfo:'2020',description:'English synopsis.'};
+ const fetcher=async raw=>{const u=new URL(raw);
+  if(u.pathname.includes('/catalog/'))return movieJSON({metas:[]});
+  if(u.pathname.includes('/meta/'))return movieJSON({meta:seed});
+  if(u.hostname==='www.wikidata.org')return movieJSON({entities:{Q123:{claims:{P345:[{mainsnak:{datavalue:{value:id}}}],P31:[{mainsnak:{datavalue:{value:{id:'Q11424'}}}}],P577:[{mainsnak:{datavalue:{value:{time:'+2020-01-01T00:00:00Z'}}}}]},labels:{es:{value:'Película de ejemplo'}}}}});
+  if(u.searchParams.get('list')==='search')return movieJSON({query:{search:[{pageid:123}]}});
+  if(u.searchParams.has('exintro'))return movieJSON({query:{pages:{123:{pageid:123,title:'Película de ejemplo (película de 2020)',pageprops:{wikibase_item:'Q123'},extract:'Película de 2020.'}}}});
+  return movieJSON({query:{pages:{123:{extract:'Introducción.\n== Sinopsis ==\nUna historia de ejemplo.\n== Reparto ==\nEjemplo'}}}});
+ };
+ const m=await fetchMovieMetadata('Película de ejemplo (2020).mkv',{fetcher});assert.equal(m.id,id);assert.equal(m.title,'Película de ejemplo');assert.equal(m.summary,'Una historia de ejemplo.');assert.equal(m.summaryLanguage,'es');assert.equal(m.originalTitle,'Example Movie');assert.match(m.poster,/tt7654321/);
+ assert.equal((await fetchMovieMetadata('unknown',{override:'https://www.imdb.com/title/tt7654321/',fetcher})).id,id);
+});
