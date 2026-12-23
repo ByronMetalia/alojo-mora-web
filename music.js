@@ -1,4 +1,4 @@
-import {norm,validId} from './library.js';
+import {norm,validId} from './library.js?v=20261222-music2';
 import {driveRangeSource} from './video-player.js?v=20261222-native1';
 
 // The folder is the album identity; embedded tags complement, not replace, an explicit artist/album path.
@@ -51,10 +51,12 @@ export async function readMusicTags({item,blob,getToken,signal,onUnauthorized,de
  try{const tags=await input.getMetadataTags();let duration=0;try{duration=await input.getDurationFromMetadata()||0}catch{}return normalizeMusicTags(tags,duration);}
  finally{input.dispose();range?.dispose();}
 }
-const audioTypes={MP3:'audio/mpeg',M4A:'audio/mp4',M4B:'audio/mp4',AAC:'audio/aac',FLAC:'audio/flac',WAV:'audio/wav',OGG:'audio/ogg',OGA:'audio/ogg',OPUS:'audio/ogg',AIFF:'audio/aiff',AIF:'audio/aiff',WMA:'audio/x-ms-wma',ALAC:'audio/mp4',AMR:'audio/amr'};
+const audioTypes={MP3:'audio/mpeg',M4A:'audio/mp4',M4B:'audio/mp4',AAC:'audio/aac',FLAC:'audio/flac',WAV:'audio/wav',WAVE:'audio/wav',WAP:'audio/wav',OGG:'audio/ogg',OGA:'audio/ogg',OPUS:'audio/ogg',AIFF:'audio/aiff',AIF:'audio/aiff',WMA:'audio/x-ms-wma',ALAC:'audio/mp4',AMR:'audio/amr'};
 export const MAX_AUDIO_BYTES=96*1024*1024;
 export async function fetchMusicBlob({item,getToken,signal,onUnauthorized=()=>{},cover=false,fetcher=fetch}){
- const max=cover?8*1024*1024:MAX_AUDIO_BYTES,type=cover?item.mimeType:audioTypes[item.format]||(/^audio\//.test(item.mimeType||'')?item.mimeType:'application/octet-stream');
+ const max=cover?8*1024*1024:MAX_AUDIO_BYTES,format=String(item.format||'').toUpperCase(),declaredType=String(item.mimeType||'').toLowerCase().split(';')[0].trim();
+ let type=cover?item.mimeType:audioTypes[format]||(/^audio\//.test(declaredType)?declaredType:'application/octet-stream');
+ if(!cover&&/^(audio|application)\/(x-wav|wav|wave|vnd\.wave)$/.test(type))type='audio/wav';
  if(!validId(item.id)||cover&&!imageMime.test(type||''))throw Error('Archivo no válido.');
  if(item.size>max)throw Error(cover?'Portada demasiado grande.':'Esta pista supera el límite de 96 MB del reproductor.');
  const token=getToken();if(!token)throw Error('Conecta Google Drive para reproducir.');
@@ -64,9 +66,28 @@ export async function fetchMusicBlob({item,getToken,signal,onUnauthorized=()=>{}
  if(Number(r.headers.get('content-length'))>max){await r.body?.cancel().catch(()=>{});throw Error('Archivo demasiado grande.');}
  const reader=r.body?.getReader();if(!reader)throw Error('Drive no entregó el archivo.');
  let total=0;const chunks=[];try{while(true){const {value,done}=await reader.read();if(done)break;total+=value.byteLength;if(total>max)throw Error('Archivo demasiado grande.');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
- if(!total)throw Error('Archivo vacío.');return new Blob(chunks,{type});
+ if(!total)throw Error('Archivo vacío.');
+ const blob=new Blob(chunks,{type});
+ if(cover)return blob;
+ // Drive may label a real WAVE file as octet-stream, or the filename may have a typo.
+ // Verify the container signature rather than blindly trusting an extension or MIME.
+ const head=new Uint8Array(await blob.slice(0,12).arrayBuffer());
+ const signature=String.fromCharCode(...head);
+ const wave=/^(RIFF|RF64|RIFX|BW64)[\s\S]{4}WAVE$/.test(signature);
+ if(wave)return type==='audio/wav'?blob:blob.slice(0,blob.size,'audio/wav');
+ if(['WAP','WAVE','WAV'].includes(format)||type==='audio/wav')throw Error('El archivo no contiene una cabecera WAV válida.');
+ return blob;
 }
 export function shuffled(items,random=Math.random){const out=[...items];for(let i=out.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[out[i],out[j]]=[out[j],out[i]];}return out;}
+export function musicPlaybackError(audio,item,error){
+ const format=String(item?.format||'audio').toUpperCase();
+ const code=audio.error?.code;
+ if(code===2)return 'Error al leer el audio. Pulsa para reintentar.';
+ if(code===3)return 'No se pudo decodificar el audio '+format+'. Comprueba el formato del archivo.';
+ if(code===4||error?.name==='NotSupportedError')return 'El navegador no admite esta pista '+format+' o el archivo no es válido.';
+ if(code===1)return 'Se interrumpió la reproducción. Pulsa para reintentar.';
+ return 'No se pudo iniciar la pista '+format+'. Pulsa para reintentar.';
+}
 export function createMusicPlayer({audio,load,onChange=()=>{},onLoaded=()=>{},canPreload=()=>false,createUrl=blob=>URL.createObjectURL(blob),revokeUrl=url=>URL.revokeObjectURL(url),random=Math.random}){
  let original=[],queue=[],index=-1,current=null,shuffle=false,repeat='off',loading=false,message='',playing=false,error=false,controller=null,generation=0,url='',preload=null;
  const snapshot=()=>({current,queue:[...queue],index,shuffle,repeat,loading,message,playing,error,position:url?Number(audio.currentTime)||0:0,duration:url&&Number.isFinite(audio.duration)?audio.duration:0});
@@ -83,7 +104,7 @@ export function createMusicPlayer({audio,load,onChange=()=>{},onLoaded=()=>{},ca
  async function attemptPlay(g=generation){
   if(!url||g!==generation)return;
   try{await audio.play();if(g!==generation)return;playing=!audio.paused;loading=false;error=false;message='';emit();warm();}
-  catch(e){if(g!==generation)return;playing=false;loading=false;error=e?.name!=='NotAllowedError';message=e?.name==='NotAllowedError'?'Pulsa reproducir para comenzar.':'No se pudo reproducir esta pista. Pulsa para reintentar.';emit();}
+  catch(e){if(g!==generation)return;playing=false;loading=false;error=e?.name!=='NotAllowedError';message=e?.name==='NotAllowedError'?'Pulsa reproducir para comenzar.':musicPlaybackError(audio,current,e);emit();}
  }
  async function select(i){
   const item=queue[i];if(!item)return;const g=++generation;controller?.abort();const ctrl=new AbortController();controller=ctrl;
@@ -121,6 +142,6 @@ export function createMusicPlayer({audio,load,onChange=()=>{},onLoaded=()=>{},ca
  audio.addEventListener('playing',()=>{if(!current||!url)return;playing=true;loading=false;message='';error=false;emit();warm();});
  audio.addEventListener('pause',()=>{if(!current||!url)return;playing=false;emit();});
  audio.addEventListener('ended',()=>{if(current&&url)next(true);});
- audio.addEventListener('error',()=>{if(!current||!url)return;playing=loading=false;error=true;message='El formato de audio no es compatible o el archivo está dañado.';emit();});
+ audio.addEventListener('error',()=>{if(!current||!url)return;playing=loading=false;error=true;message=musicPlaybackError(audio,current);emit();});
  return {snapshot,start,next,previous,toggle,suspend,stop,toggleShuffle,cycleRepeat,seek,choose:id=>{const i=queue.findIndex(x=>x.id===id);if(i>=0)void select(i)}};
 }

@@ -367,3 +367,32 @@ test('audio player auto-next, prefetch, shuffle, no duplicate playback, repeat a
  let resolve;const pending=createMusicPlayer({audio,load:()=>new Promise(r=>{resolve=r}),createUrl:()=>{throw Error('cancelled load must not reach audio');}});
  pending.start(items);pending.suspend();resolve(new Blob(['test']));await new Promise(r=>setTimeout(r,5));assert.equal(pending.snapshot().playing,false);assert.equal(pending.snapshot().loading,false);
 });
+
+test('PWA CSP permits local blob audio and media sources without permitting external media origins',async()=>{
+ const {readFile}=await import('node:fs/promises'),html=await readFile(new URL('./index.html',import.meta.url),'utf8');
+ const policy=html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1];assert(policy);
+ const directives=new Map(policy.split(';').map(d=>d.trim().split(/\s+/)).filter(([k])=>k).map(([k,...v])=>[k,v]));
+ assert.deepEqual(directives.get('media-src'),["'self'",'blob:']);assert.deepEqual(directives.get('object-src'),["'none'"]);assert(!directives.get('script-src').includes('blob:'));
+});
+
+test('WAV and mislabeled WAP are indexed and valid PCM WAVE is served as audio/wav',async()=>{
+ // Generate a genuine 0.25 second PCM mono WAV with a 440 Hz tone.
+ const sampleRate=16000,count=sampleRate/4,bytes=Buffer.alloc(44+count*2);
+ bytes.write('RIFF',0);bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8);
+ bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);bytes.writeUInt32LE(sampleRate,24);bytes.writeUInt32LE(sampleRate*2,28);bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34);
+ bytes.write('data',36);bytes.writeUInt32LE(count*2,40);
+ for(let i=0;i<count;i++)bytes.writeInt16LE(Math.round(1000*Math.sin(2*Math.PI*440*i/sampleRate)),44+i*2);
+ for(const extension of ['wav','WAV','wave','wap']){
+  const f={id:'TEST_WAVE_AUDIO_ID_123',name:'Tema.'+extension,mimeType:'application/octet-stream',size:bytes.length};
+  assert.equal(mediaFormat(f,'music'),extension.toUpperCase());
+  const item={...f,format:extension.toUpperCase()};
+  const blob=await fetchMusicBlob({item,getToken:()=> 'test-token',fetcher:()=>new Response(bytes)});
+  assert.equal(blob.type,'audio/wav');assert.equal(blob.size,bytes.length);
+  const input=new musicDecoder.Input({source:new musicDecoder.BlobSource(blob),formats:musicDecoder.ALL_FORMATS});
+  try{const track=await input.getPrimaryAudioTrack();assert(track);assert.equal(await track.getSampleRate(),sampleRate);assert(Math.abs(await input.computeDuration()-0.25)<0.001);}finally{input.dispose();}
+ }
+ const item={id:'TEST_WAVE_AUDIO_ID_123',format:'WAP',size:4};
+ await assert.rejects(fetchMusicBlob({item,getToken:()=> 'test-token',fetcher:()=>new Response('fake')}),/cabecera WAV/);
+ const mislabeled=await fetchMusicBlob({item:{...item,format:'MP3',size:bytes.length},getToken:()=> 'test-token',fetcher:()=>new Response(bytes)});
+ assert.equal(mislabeled.type,'audio/wav');
+});

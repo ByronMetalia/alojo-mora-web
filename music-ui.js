@@ -1,5 +1,5 @@
-import {esc} from './library.js';
-import {musicKey,musicGroups,readMusicTags,fetchMusicBlob,createMusicPlayer} from './music.js?v=20261222-music1';
+import {esc} from './library.js?v=20261222-music2';
+import {musicKey,musicGroups,readMusicTags,fetchMusicBlob,createMusicPlayer} from './music.js?v=20261222-music2';
 
 const $=id=>document.getElementById(id), seconds=s=>{const n=Math.max(0,Math.floor(Number(s)||0));return (n>=3600?Math.floor(n/3600)+':':'')+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(n%60).padStart(2,'0');};
 const plural=(n,s,p)=>n+' '+(n===1?s:p);

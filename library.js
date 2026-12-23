@@ -37,7 +37,7 @@ export function safeCover(raw){try{const u=new URL(raw);if(u.protocol==='http:')
 export const SECTIONS=Object.freeze({books:'Libros',movies:'Películas',series:'Series',music:'Música'});
 export function sectionFor(name){return Object.keys(SECTIONS).find(k=>norm(SECTIONS[k])===norm(name))||''}
 const videoExt=/\.(mp4|m4v|mkv|avi|mov|webm|wmv|mpeg|mpg|ts|m2ts|3gp|flv)$/i;
-const audioExt=/\.(mp3|m4a|aac|flac|wav|ogg|oga|opus|aiff|aif|wma|alac|m4b|amr)$/i;
+const audioExt=/\.(mp3|m4a|aac|flac|wav|wave|wap|ogg|oga|opus|aiff|aif|wma|alac|m4b|amr)$/i;
 export function mediaFormat(f,kind){const name=String(f.name||''),mime=String(f.mimeType||'');
  if(kind==='books')return formatOf(f);
  if(!((kind==='music'&&(mime.startsWith('audio/')||audioExt.test(name)))||((kind==='movies'||kind==='series')&&(mime.startsWith('video/')||videoExt.test(name)))))return '';
