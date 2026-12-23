@@ -46,11 +46,32 @@ export function mediaFormat(f,kind){const name=String(f.name||''),mime=String(f.
 export function safeDriveThumbnail(raw){try{const u=new URL(raw);return u.protocol==='https:'&&(/^lh[0-9]+\.googleusercontent\.com$/.test(u.hostname)||u.hostname==='drive.google.com')?u.href:''}catch{return ''}}
 export function classifyMedia(f,path,kind){return {id:f.id,kind,title:String(f.name||'').replace(/\.[a-z0-9]{2,5}$/i,'').replace(/_/g,' ').trim(),fileName:f.name,format:mediaFormat(f,kind),folder:path.join(' / '),group:path[0]||'Sin carpeta',size:Number(f.size)||0,modifiedTime:f.modifiedTime||'',description:String(f.description||'').slice(0,1800),durationMs:Number(f.videoMediaMetadata?.durationMillis)||0,thumbnail:safeDriveThumbnail(f.thumbnailLink)};}
 async function listChildren(id,request){let out=[],pageToken;do{const r=await request('files',{q:"'"+id+"' in parents and trashed = false",fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,description,thumbnailLink,videoMediaMetadata(durationMillis))',pageSize:'1000',supportsAllDrives:'true',includeItemsFromAllDrives:'true',...(pageToken?{pageToken}:{})});out.push(...(r.files||[]).filter(f=>validId(f.id)));pageToken=r.nextPageToken;}while(pageToken);return out;}
+function musicCoverFile(f){
+ const mime=String(f.mimeType||'');if(!/^image\/(jpeg|png|webp|gif)$/i.test(mime)||Number(f.size)>8*1024*1024)return null;
+ const name=String(f.name||'');return {id:f.id,name,mimeType:mime,size:Number(f.size)||0,modifiedTime:f.modifiedTime||''};
+}
+function rankMusicCover(f){const n=norm(f.name.replace(/\.[^.]+$/,''));return /^(portada|cover|front|folder|album|artwork|caratula)( |$)/.test(n)?0:/back|trasera|contraportada/.test(n)?2:1;}
 export async function scanFolder(root,request,onProgress=()=>{},kind='books'){
  if(!validId(root))throw Error('Carpeta inválida.');const base=await request('files/'+root,{fields:'id,mimeType'});if(base.mimeType!==FOLDER_MIME)throw Error('El enlace no corresponde a una carpeta de Drive.');
- let queue=[{id:root,path:[]}],seen=new Set(),files=new Map(),count=0;
- async function browse(node){if(seen.has(node.id))return;seen.add(node.id);for(const f of await listChildren(node.id,request)){if(f.mimeType===FOLDER_MIME)queue.push({id:f.id,path:[...node.path,f.name]});else if(mediaFormat(f,kind))files.set(f.id,kind==='books'?classify(f,node.path):classifyMedia(f,node.path,kind));}onProgress(++count,files.size);}
+ let queue=[{id:root,path:[],ids:[]}],seen=new Set(),files=new Map(),covers=new Map(),count=0;
+ async function browse(node){
+  if(seen.has(node.id))return;seen.add(node.id);
+  const children=await listChildren(node.id,request);
+  if(kind==='music'){const images=children.map(musicCoverFile).filter(Boolean).sort((a,b)=>rankMusicCover(a)-rankMusicCover(b)||a.name.localeCompare(b.name,'es'));if(images.length)covers.set(node.id,images[0]);}
+  for(const f of children){
+   if(f.mimeType===FOLDER_MIME)queue.push({id:f.id,path:[...node.path,f.name],ids:[...node.ids,f.id]});
+   else if(mediaFormat(f,kind)){
+    const item=kind==='books'?classify(f,node.path):classifyMedia(f,node.path,kind);
+    if(kind==='music'){
+     const albumIndex=node.path.length>=2?1:0;
+     item.musicPath=node.path;item.musicAlbumFolder=node.ids[albumIndex]||'';item.musicTrackFolder=node.id;item.mimeType=f.mimeType;
+    }
+    files.set(f.id,item);
+   }
+  }onProgress(++count,files.size);
+ }
  while(queue.length){const batch=queue.splice(0,4);await Promise.all(batch.map(browse));}
+ if(kind==='music')for(const item of files.values())item.musicCover=covers.get(item.musicAlbumFolder)||covers.get(item.musicTrackFolder)||null;
  return [...files.values()];
 }
 export async function resolveCollection(chosen,request){

@@ -314,3 +314,56 @@ test('native session appends real fragments, starts at requested time and revoke
   controller.dispose();assert.equal(urls.size,0);assert.equal(revoked.length,1);
  }finally{controller?.dispose();input.dispose();globalThis.MediaSource=originalMS;URL.createObjectURL=createURL;URL.revokeObjectURL=revokeURL;}
 });
+
+import {musicGroups,trackInfo,readMusicTags,fetchMusicBlob,createMusicPlayer,MAX_AUDIO_BYTES} from './music.js';
+import * as musicDecoder from 'mediabunny';
+
+test('music scan keeps artist/album hierarchy and selects named front cover, never indexing images as songs',async()=>{
+ const artistId='MUSIC_ARTIST_TEST_123',albumId='MUSIC_ALBUM_TEST_123',discId='MUSIC_DISC_TEST_1234';
+ const trackA='MUSIC_TRACK_TEST_AAAA',trackB='MUSIC_TRACK_TEST_BBBB',front='MUSIC_COVER_TEST_1234';
+ const children={
+  [exampleMusic]:[pretendFolder(artistId,'Artista')],
+  [artistId]:[pretendFolder(albumId,'Álbum')],
+  [albumId]:[{id:'MUSIC_BACK_TEST_1234',name:'Contraportada.jpg',mimeType:'image/jpeg',size:'2200'},{id:front,name:'Portada.jpg',mimeType:'image/jpeg',size:'1400',modifiedTime:'v2'},{id:trackA,name:'02 - Artista - Segunda.mp3',mimeType:'audio/mpeg',size:'800'},pretendFolder(discId,'CD 2')],
+  [discId]:[{id:trackB,name:'01 - Tercera.mp3',mimeType:'audio/mpeg',size:'900'}]
+ };
+ const rows=await scanFolder(exampleMusic,async(path,p)=>path.startsWith('files/')?{mimeType:FOLDER_MIME}:{files:children[p.q.match(/'([^']+)'/)[1]]||[]},()=>{},'music');
+ assert.equal(rows.length,2);assert(rows.every(t=>t.musicAlbumFolder===albumId&&t.musicCover.id===front));const lib=musicGroups(rows);
+ assert.equal(lib.artistList.length,1);assert.equal(lib.albumList.length,1);assert.deepEqual(lib.albumList[0].tracks.map(t=>t.id),[trackA,trackB]);assert.equal(lib.albumList[0].tracks[0].title,'Segunda');assert.equal(lib.albumList[0].tracks[1].disc,2);
+ const tags=musicGroups(rows,t=>t.id===trackB?{title:'Título en ID3',artist:'Invitado',trackNumber:3,discNumber:2}:null);
+ assert.equal(tags.tracks.get(trackB).title,'Título en ID3');assert.equal(tags.tracks.get(trackB).trackArtist,'Invitado');assert.equal(tags.albumList[0].artist,'Artista');
+ assert.equal(trackInfo({id:trackA,kind:'music',fileName:'Byron Jay - Título.mp3',folder:'Disco'}).artist,'Byron Jay');
+});
+test('real MP3 embedded ID3 metadata and front picture parse from blob and bounded Drive ranges',async()=>{
+ const {readFile}=await import('node:fs/promises'),bytes=new Uint8Array(await readFile(new URL('./test-fixtures/music-id3.mp3',import.meta.url))),id='MUSIC_TAGS_TEST_12345',blob=new Blob([bytes],{type:'audio/mpeg'});
+ const tags=await readMusicTags({item:{id},blob,decoderModule:musicDecoder});
+ assert.equal(tags.title,'Pista de prueba');assert.equal(tags.album,'Disco de prueba');assert.equal(tags.artist,'Artista de prueba');assert.equal(tags.trackNumber,2);assert.equal(tags.genre,'Rock');assert.equal(tags.year,2026);assert.equal(tags.picture.type,'image/jpeg');assert(tags.picture.size>0);
+ // The real authenticated range source also works with the demuxer's metadata requests.
+ const savedFetch=globalThis.fetch;let requested=0;
+ try{globalThis.fetch=async(url,opt)=>{assert(!String(url).includes('private-test'));assert.equal(opt.headers.Authorization,'Bearer private-test');const [a,b]=opt.headers.Range.slice(6).split('-').map(Number);requested+=b-a+1;return new Response(bytes.slice(a,b+1),{status:206,headers:{'content-range':'bytes '+a+'-'+b+'/'+bytes.length}});};
+  const result=await readMusicTags({item:{id,size:bytes.length},getToken:()=> 'private-test',decoderModule:musicDecoder});assert.equal(result.title,tags.title);assert.equal(result.picture.size,tags.picture.size);assert(requested<=8*1024*1024);
+ }finally{globalThis.fetch=savedFetch;}
+});
+test('music download is private, typed, bounded and rejects out-of-limit tracks',async()=>{
+ let called=0;const item={id:'MUSIC_DOWNLOAD_TEST_123',format:'MP3',size:3};
+ const blob=await fetchMusicBlob({item,getToken:()=> 'secret-token',fetcher:async(url,opt)=>{called++;assert(!url.includes('secret-token'));assert.equal(opt.headers.Authorization,'Bearer secret-token');assert.equal(opt.credentials,'omit');return new Response(new Uint8Array([1,2,3]));}});
+ assert.equal(blob.type,'audio/mpeg');assert.equal(blob.size,3);assert.equal(called,1);
+ await assert.rejects(fetchMusicBlob({item:{...item,size:MAX_AUDIO_BYTES+1},getToken:()=> 'secret-token',fetcher:()=>{throw Error('should not fetch')}}),/96 MB/);
+});
+test('audio player auto-next, prefetch, shuffle, no duplicate playback, repeat and cancellation',async()=>{
+ const events=new Map(),audio={paused:true,currentTime:0,duration:120,src:'',addEventListener(n,fn){events.set(n,fn)},pause(){this.paused=true;events.get('pause')?.()},async play(){this.paused=false;events.get('playing')?.()},load(){this.currentTime=0;},removeAttribute(){this.src=''},emit(n){events.get(n)?.()}};
+ const items=['TRACK_FIRST_EXAMPLE','TRACK_SECOND_EXAMPLE','TRACK_THIRD_EXAMPLE'].map(id=>({id,size:1024})),loaded=[],revoked=[];
+ let seq=0;const p=createMusicPlayer({audio,load:async(item,opts)=>{loaded.push([item.id,opts.preload]);return new Blob(['example']);},canPreload:()=>true,createUrl:()=> 'blob:test'+(++seq),revokeUrl:u=>revoked.push(u),random:()=>0});
+ const wait=async fn=>{for(let i=0;i<40&&!fn();i++)await new Promise(r=>setTimeout(r,2));assert(fn());};
+ p.start(items,items[0].id);await wait(()=>p.snapshot().playing&&loaded.some(x=>x[0]===items[1].id&&x[1]));
+ audio.emit('ended');await wait(()=>p.snapshot().playing&&p.snapshot().current.id===items[1].id);
+ assert.equal(loaded.filter(x=>x[0]===items[1].id).length,1,'preloaded next song is reused');
+ p.seek(20);assert.equal(audio.currentTime,20);p.previous();assert.equal(audio.currentTime,0);
+ p.previous();await wait(()=>p.snapshot().playing&&p.snapshot().current.id===items[0].id);
+ p.toggleShuffle();assert.equal(p.snapshot().shuffle,true);assert.equal(new Set(p.snapshot().queue.map(x=>x.id)).size,3);
+ p.choose(items[2].id);await wait(()=>p.snapshot().playing&&p.snapshot().current.id===items[2].id);
+ p.cycleRepeat();p.cycleRepeat();assert.equal(p.snapshot().repeat,'one');audio.currentTime=119;audio.emit('ended');await wait(()=>audio.currentTime===0&&p.snapshot().playing);
+ p.stop();assert.equal(p.snapshot().current,null);assert(revoked.length>=3);
+ let resolve;const pending=createMusicPlayer({audio,load:()=>new Promise(r=>{resolve=r}),createUrl:()=>{throw Error('cancelled load must not reach audio');}});
+ pending.start(items);pending.suspend();resolve(new Blob(['test']));await new Promise(r=>setTimeout(r,5));assert.equal(pending.snapshot().playing,false);assert.equal(pending.snapshot().loading,false);
+});
