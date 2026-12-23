@@ -402,3 +402,11 @@ body.music-active .content{padding-bottom:98px}.cinema-open .music-mini{display:
 @media(max-height:650px){.music-now-art{width:min(100%,180px,max(66px,calc(100dvh - 386px)));margin:3px auto 7px}.music-now-details h2{font-size:20px}.music-now-status{margin:2px 0 3px;min-height:15px}.music-player-controls{margin:5px 0 2px}.music-player-controls .music-control-primary{width:50px;height:50px}.music-player-header{padding-block:4px}.music-player-content{gap:5px}}
 @media(orientation:landscape) and (max-height:650px){.music-dialog{width:min(820px,calc(100% - 24px));max-width:calc(100% - 24px);height:calc(100dvh - 12px);max-height:calc(100dvh - 12px);margin:auto;border-radius:18px}.music-player-content{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:16px;padding:6px 17px 10px}.music-queue-panel{border-top:0;border-left:1px solid #ffffff18;padding:0 0 0 12px}.music-now-art{width:min(100%,max(44px,calc(100dvh - 258px)),160px);margin:1px auto 5px}.music-now-details h2{-webkit-line-clamp:1}.music-now-details p{margin:2px 0}.music-player-controls .music-control-primary{width:46px;height:46px}.music-player-controls .music-control{height:42px;width:42px}.music-player-controls .music-control-primary{width:48px;height:48px}}
 @media(max-height:440px) and (orientation:portrait){.music-now-art{display:none}.music-player-content{padding-top:3px}.music-now-details h2{-webkit-line-clamp:1}}
+
+/* App-like touch behavior. Editable text remains usable; sliders keep their gesture handling. */
+html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
+body,body *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input:not([type=range]):not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true],[contenteditable=true] *{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+button,a,.cinema{touch-action:pan-x pan-y}
+input[type=range]{touch-action:none}
+img,svg{-webkit-user-drag:none}

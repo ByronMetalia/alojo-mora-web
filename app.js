@@ -1,5 +1,5 @@
 import {GOOGLE_CLIENT_ID} from './config.js';
-import {createMusicUI} from './music-ui.js?v=20261222-music3';
+import {createMusicUI} from './music-ui.js?v=20261223-stream1';
 import {scope,norm,esc,validId,folderId,scanCollection,SECTIONS,previewCount,matchScore,safeCover,similarity,episodeInfo,groupEpisodes,compareEpisodes} from './library.js?v=20261222-music2';
 import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect,normalizeAudioDelay} from './video-player.js?v=20261222-native1';
 import {seriesIdentity,fetchSeriesMetadata,safeSeriesImage,safeSeriesLink} from './series-metadata.js?v=20261222-series3';
@@ -762,7 +762,7 @@ musicUI=createMusicUI({
  items:()=>mediaSections.music,
  session:()=>({namespace,epoch,remembered}),same:s=>s.namespace===namespace&&s.epoch===epoch&&!!namespace,
  cacheRead,cacheWrite,
- connected,authorize:authorizeMusic,unauthorized:()=>expireConnection('Google necesita renovar el permiso de reproducción.'),
+ connected,authorize:authorizeMusic,expiresAt:()=>expiry,unauthorized:()=>expireConnection('Google necesita renovar el permiso de reproducción.'),
  tokenFor:(id,cover=false)=>connected()&&(cover?mediaSections.music.some(x=>x.musicCover?.id===id):mediaById.get(id)?.kind==='music')?token:'',
  viewActive:()=>canBrowse()&&!videoItem&&!pendingVideoConnection&&(!homeScreen&&section==='music'||!!query.trim()),
  canFetchMetadata:()=>connected()&&!authBusy&&!document.hidden&&!videoItem&&!pendingVideoConnection&&!musicUI?.player.snapshot().loading&&!query.trim()&&section==='music',

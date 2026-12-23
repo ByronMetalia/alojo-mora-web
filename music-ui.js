@@ -1,5 +1,5 @@
 import {esc} from './library.js?v=20261222-music2';
-import {musicKey,musicGroups,readMusicTags,fetchMusicBlob,createMusicPlayer} from './music.js?v=20261222-music3';
+import {musicKey,musicGroups,readMusicTags,fetchMusicBlob,createMusicPlayer,openMusicStream,progressiveAudioMime} from './music.js?v=20261223-stream1';
 
 const $=id=>document.getElementById(id), seconds=s=>{const n=Math.max(0,Math.floor(Number(s)||0));return (n>=3600?Math.floor(n/3600)+':':'')+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(n%60).padStart(2,'0');};
 const plural=(n,s,p)=>n+' '+(n===1?s:p);
@@ -85,7 +85,16 @@ export function createMusicUI(host){
   report('Cargando pista desde Drive…');
   return fetchMusicBlob({item,signal,getToken:()=>host.tokenFor(item.id),onUnauthorized:host.unauthorized,onProgress:p=>{if(!preload)report('Cargando pista desde Drive… '+p+'%');}});
  }
- const player=createMusicPlayer({audio:$('musicAudio'),load,canPreload:item=>host.connected()&&host.viewCanPlay()&&!!host.tokenFor(item.id),onChange:updatePlayer,onLoaded:async(item,blob)=>{
+ async function streamTrack(item,{signal,report}){
+  const mime=progressiveAudioMime(item),worker=navigator.serviceWorker?.controller;
+  if(!worker||!mime||!$('musicAudio').canPlayType?.(mime))return null;
+  jobs.clear();running?.ctrl.abort();
+  if(!host.connected()){report('Conectando con Google…');await host.authorize(signal,report);}
+  if(signal.aborted)return null;
+  report('Preparando reproducción directa…');
+  try{return await openMusicStream({item,token:host.tokenFor(item.id),expiry:host.expiresAt(),signal,worker});}catch{return null;}
+ }
+ const player=createMusicPlayer({audio:$('musicAudio'),load,openStream:streamTrack,canPreload:item=>host.connected()&&host.viewCanPlay()&&!!host.tokenFor(item.id),onChange:updatePlayer,onLoaded:async(item,blob)=>{
   const session=host.session(),key=musicKey(item);if(!host.same(session))return;
   if(!tags.has(key))try{const data=await readMusicTags({item,blob});if(host.same(session)){rememberTags(item,data,session);notify();}}catch{}
   if(host.same(session)&&!tagArt.has(key)&&item.musicCover){const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),12000);try{await loadFolderArt(item.musicCover,session,ctrl.signal,true);if(host.same(session))notify();}finally{clearTimeout(timeout);}}

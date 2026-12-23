@@ -364,7 +364,7 @@ test('audio player auto-next, prefetch, shuffle, no duplicate playback, repeat a
  p.cycleRepeat();p.cycleRepeat();assert.equal(p.snapshot().repeat,'one');audio.currentTime=119;audio.emit('ended');await wait(()=>audio.currentTime===0&&p.snapshot().playing);
  p.stop();assert.equal(p.snapshot().current,null);assert(revoked.length>=3);
  let resolve;const pending=createMusicPlayer({audio,load:()=>new Promise(r=>{resolve=r}),createUrl:()=>{throw Error('cancelled load must not reach audio');}});
- pending.start(items);pending.suspend();resolve(new Blob(['test']));await new Promise(r=>setTimeout(r,5));assert.equal(pending.snapshot().playing,false);assert.equal(pending.snapshot().loading,false);
+ pending.start(items);await wait(()=>typeof resolve==='function');pending.suspend();resolve(new Blob(['test']));await new Promise(r=>setTimeout(r,5));assert.equal(pending.snapshot().playing,false);assert.equal(pending.snapshot().loading,false);
 });
 
 test('PWA CSP permits local blob audio and media sources without permitting external media origins',async()=>{
@@ -410,4 +410,59 @@ test('music primes only the selected album first track, reuses it, and discards 
  connected=false;player.choose(items[1].id);await wait(()=>player.snapshot().playing&&player.snapshot().index===1);assert.equal(loads.filter(x=>x[0]===items[1].id).length,2,'no cached playback when authorization is unavailable');
  player.stop();connected=true;player.start(items);await wait(()=>player.snapshot().playing);assert.equal(loads.filter(x=>x[0]===items[0].id).length,2,'stopping clears private audio memory');
  player.stop();
+});
+
+test('private progressive audio worker validates the requesting tab and forwards ranges without buffering the whole track',async()=>{
+ const {readFile}=await import('node:fs/promises'),{runInNewContext}=await import('node:vm');
+ const scope='https://example.test/alojo/',handlers=new Map(),calls=[];
+ const size=4096,id='DEMO_TRACK_FILE_12345',key='0'.repeat(32),token='private-test-token',expiry=Date.now()+100000;
+ let bodyController;
+ const fetcher=async(url,opt)=>{
+  calls.push({url,opt});const range=opt.headers.Range;
+  const [start,end]=range?range.slice(6).split('-').map(Number):[0,size-1];
+  const data=new ReadableStream({start(controller){bodyController=controller;controller.enqueue(new Uint8Array([1,2]));}});
+  return new Response(data,{status:range?206:200,headers:{'content-length':String(end-start+1),...(range?{'content-range':'bytes '+start+'-'+end+'/'+size}:{})}});
+ };
+ const source=await readFile(new URL('./sw.js',import.meta.url),'utf8');
+ runInNewContext(source,{self:{registration:{scope},addEventListener(n,fn){handlers.set(n,fn)}},Response,Headers,AbortController,AbortSignal,URL,fetch:fetcher});
+ const client={id:'tab-one',type:'window',url:scope};
+ let ack;
+ handlers.get('message')({source:client,data:{type:'alojo-audio-open-v1',key,id,size,mime:'audio/mpeg',token,expiry},ports:[{postMessage(x){ack=x}}]});
+ assert.equal(ack.ok,true);
+ const request=(clientId='tab-one',range='bytes=0-1023',destination='audio')=>new Promise(resolve=>handlers.get('fetch')({clientId,request:{url:scope+'__alojo_audio/'+key,method:'GET',destination,headers:new Headers(range?{range}:{}),signal:new AbortController().signal},respondWith:resolve}));
+ assert.equal((await request('tab-two')).status,403);assert.equal((await request('tab-one','bytes=0-10','')).status,403);assert.equal(calls.length,0);
+ assert.equal((await request('tab-one','bytes=9999-')).status,416);
+ const response=await request();assert.equal(response.status,206);assert.equal(response.headers.get('content-range'),'bytes 0-1023/4096');assert.equal(response.headers.get('content-type'),'audio/mpeg');assert.equal(response.headers.get('cache-control'),'no-store');
+ assert.equal(calls[0].opt.headers.Authorization,'Bearer '+token);assert.equal(calls[0].opt.headers.Range,'bytes=0-1023');assert(!calls[0].url.includes(token));
+ // Response is available while the upstream stream is still open, rather than after Blob completion.
+ const reader=response.body.getReader();assert.deepEqual([...((await reader.read()).value)],[1,2]);bodyController.close();await reader.read();
+ handlers.get('message')({source:{...client,id:'tab-two'},data:{type:'alojo-audio-close-v1',key}});assert.equal((await request()).status,206);bodyController.close();
+ handlers.get('message')({source:client,data:{type:'alojo-audio-close-v1',key}});
+ assert.equal((await request()).status,403);assert.equal(calls[0].opt.signal.aborted,true);
+});
+
+test('progressive audio lease only uses a random local URL and revokes when canceled or unsupported',async()=>{
+ const {openMusicStream}=await import('./music.js');
+ const item={id:'PRIVATE_DEMO_FILE_1234',format:'MP3',size:4096},ctrl=new AbortController(),messages=[],key='a'.repeat(32);
+ const worker={postMessage(d,ports){messages.push(d);if(ports)ports[0].postMessage({ok:true});}};
+ const options={item,token:'secret-demo-token',expiry:Date.now()+10000,signal:ctrl.signal,worker,base:'https://demo.test/alojo/index.html',newKey:()=>key};
+ const lease=await openMusicStream(options);assert.equal(lease.url,'https://demo.test/alojo/__alojo_audio/'+key);assert(!lease.url.includes(item.id)&&!lease.url.includes(options.token));ctrl.abort();assert.equal(messages.at(-1).type,'alojo-audio-close-v1');
+ const unsupported=await openMusicStream({...options,signal:new AbortController().signal,item:{...item,format:'FLAC'}});assert.equal(unsupported,null);
+ const deadWorker={postMessage(d){messages.push(d)}};const timeout=await openMusicStream({...options,signal:new AbortController().signal,worker:deadWorker,ackTimeout:5});assert.equal(timeout,null);assert.equal(messages.at(-1).type,'alojo-audio-close-v1');
+});
+
+test('music uses progressive URL without full-file download and recovers automatically via Blob if streaming fails',async()=>{
+ const events=new Map(),audio={paused:true,currentTime:0,duration:120,src:'',addEventListener(n,fn){events.set(n,fn)},pause(){this.paused=true;events.get('pause')?.()},async play(){this.paused=false;events.get('playing')?.()},load(){this.currentTime=0;},removeAttribute(){this.src=''},emit(n){events.get(n)?.()}};
+ let opens=0,closes=0,loads=0;const item={id:'PROGRESSIVE_TRACK_TEST',size:1024,format:'MP3'};
+ const p=createMusicPlayer({audio,load:async()=>{loads++;return new Blob(['test']);},openStream:async()=>{opens++;return {url:'https://demo.test/__alojo_audio/test',close(){closes++;}}},createUrl:()=> 'blob:compatible',revokeUrl:()=>{}});
+ const wait=async fn=>{for(let i=0;i<50&&!fn();i++)await new Promise(r=>setTimeout(r,2));assert(fn());};
+ p.start([item]);await wait(()=>p.snapshot().playing);
+ assert.equal(p.snapshot().streaming,true);assert.equal(loads,0,'stream starts before any full-file load');assert.equal(opens,1);
+ audio.currentTime=45;audio.emit('error');await wait(()=>p.snapshot().playing&&!p.snapshot().streaming);assert.equal(closes,1);assert.equal(loads,1);assert.equal(audio.currentTime,45);assert.equal(audio.src,'blob:compatible');p.stop();
+});
+
+test('app disables zoom gestures and shell selection but preserves editable text and media controls',async()=>{
+ const {readFile}=await import('node:fs/promises'),html=await readFile(new URL('./index.html',import.meta.url),'utf8'),css=await readFile(new URL('./style.css',import.meta.url),'utf8');
+ assert.match(html,/maximum-scale=1, user-scalable=no/);
+ assert.match(css,/body,body \*\{[^}]*user-select:none/);assert.match(css,/\[contenteditable=true\][^}]*user-select:text/);assert.match(css,/input\[type=range\]\{touch-action:none\}/);
 });
