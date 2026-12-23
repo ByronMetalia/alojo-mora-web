@@ -305,3 +305,14 @@ dialog{background:#fff;color:var(--text);border:1px solid var(--border);box-shad
 .sync-diagnostics{padding:10px 0;color:#d5cbe7;font-size:12px;border-top:1px solid #ffffff20}.sync-diagnostics summary{cursor:pointer;font-weight:650}.sync-diagnostics pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;margin:12px 0 18px;color:#e9ddff}.sync-diagnostics .sync-reset{margin-top:0}
 
 .cinema-stage #videoNative{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:center;filter:brightness(var(--video-brightness,1));touch-action:none;pointer-events:none}.cinema-stage[data-fit="contain"] #videoNative{object-fit:contain}.cinema-stage[data-fit="fill"] #videoNative{object-fit:fill}.cinema-stage[data-fit="scale-down"] #videoNative{object-fit:scale-down}
+
+/* Feedback during OAuth, before the cinema player takes over. */
+.video-connect{width:min(340px,calc(100vw - 40px));margin:auto;padding:30px 24px 22px;text-align:center;border-radius:24px;overflow:hidden}
+.video-connect[open]{display:flex;flex-direction:column;align-items:center;gap:12px}
+.video-connect::backdrop{background:#1b142b80;backdrop-filter:blur(3px)}
+.video-connect-spinner{display:block;width:42px;height:42px;border:3px solid #8455f52b;border-top-color:#8555f5;border-radius:50%;animation:cinema-spin .85s linear infinite}
+.video-connect h2{font-size:17px;line-height:1.35;margin:3px 0 0}
+.video-connect p{font-size:14px;line-height:1.45;color:var(--muted);margin:0;max-width:100%;overflow-wrap:anywhere}
+.video-connect #videoConnectHint{font-size:12px}
+.video-connect button{width:100%;margin-top:10px;border-radius:13px;min-height:44px}
+@media(prefers-reduced-motion:reduce){.video-connect-spinner{animation:none;border-color:#8555f5}}

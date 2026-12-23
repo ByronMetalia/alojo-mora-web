@@ -165,3 +165,58 @@ test('open player acquires screen wake lock even on pause, restores it on return
   el('videoClose').onclick();await until(()=>locks[1].released);assert.equal(el('videoPlayer').hidden,true);
  }finally{if(old)Object.defineProperty(navigator,'wakeLock',old);else delete navigator.wakeLock;extra=false;}
 });
+
+test('resume shows connection feedback immediately, verifies access, then plays before an overdue scan',async()=>{
+ storage.clear();persisted.clear();extra=false;globalThis.playerEvents=[];
+ const m='RESUME_WAIT_MOVIE_12345',ep='RESUME_WAIT_EPISODE_12345',show='RESUME_WAIT_SHOW_12345';
+ const oldMovies=files[movie],oldSeries=files[series];dirs.push(folder(show,'Serie de espera (2025)',[series]));
+ files[movie]=[{id:m,name:'Película de espera.mp4',mimeType:'video/mp4',size:'1024'}];
+ files[series]=[folder(show,'Serie de espera (2025)',[series])];
+ files[show]=[{id:ep,name:'1x01 Prueba.mkv',mimeType:'video/x-matroska',size:'1024'}];
+ const click=(id,selector,dataset)=>el(id).onclick({target:{closest:sel=>sel===selector?{dataset}:null}});
+ const delayedGoogle=()=>{let flow;google.accounts.oauth2.initTokenClient=opts=>{flow=opts;return{requestAccessToken(config){prompts.push(config);authCalls++;}}};return()=>flow;};
+ const cachedBoot=async()=>{await boot('',true);await until(()=>el('login').hidden&&!el('reconnectBtn').disabled&&el('homeResume').hidden===false);return delayedGoogle();};
+ try{
+  await boot(books,true);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));
+  const ns=storage.get(pointer),snap=persisted.get(ns+'snapshot');snap.lastSync=Date.now()-600000;persisted.set(ns+'snapshot',snap);
+  persisted.set(ns+'preferences',{[m]:{videoPosition:42,videoDuration:100,videoUpdatedAt:2},[ep]:{videoPosition:30,videoDuration:100,videoUpdatedAt:1}});
+  let getFlow=await cachedBoot();
+  const start=network.length,authStart=authCalls;
+  const fetchDrive=globalThis.fetch;let release;
+  const gate=new Promise(r=>{release=r});
+  globalThis.fetch=async(raw,...args)=>{if(new URL(raw).pathname==='/drive/v3/files/'+root)await gate;return fetchDrive(raw,...args);};
+  click('resumeList','[data-resume]',{resume:m});
+  assert.equal(el('videoConnect').open,true,'feedback opens synchronously on the very first tap');
+  assert.equal(el('videoConnectStatus').textContent,'Conectando con Google…');
+  assert.match(el('videoConnectTitle').textContent,/Película de espera/);
+  assert.equal(el('videoPlayer').hidden,true);
+  click('resumeList','[data-resume]',{resume:m});assert.equal(authCalls,authStart+1,'no duplicate auth flow');
+  const authorized=getFlow().callback({access_token:'NOT_PERSISTED_TOKEN',expires_in:3600});
+  await until(()=>el('videoConnectStatus').textContent==='Verificando acceso a tu biblioteca…');
+  assert.equal(el('videoConnect').open,true);assert(!playerEvents.includes('prepare:'+m));
+  release();await authorized;await until(()=>playerEvents.includes('play:'+m));
+  assert.equal(el('videoConnect').open,false);assert.equal(el('videoPlayer').hidden,false);
+  assert.equal(el('videoSeek').value,42,'resume keeps the previous position');
+  assert(!playerEvents.includes('intro'),'resumed video does not replay intro');
+  assert.deepEqual(network.slice(start),['/drive/v3/about','/drive/v3/files/'+root],'overdue scan must not block playback');
+  document.hidden=false;document.dispatchEvent({type:'visibilitychange'});assert.deepEqual(network.slice(start),['/drive/v3/about','/drive/v3/files/'+root],'automatic scan stays deferred while playing');
+  history.back();assert.equal(el('videoPlayer').hidden,true);assert.equal(el('homePanel').hidden,false);assert.equal(el('videoConnect').open,false);assert.equal(el('backBtn').hidden,true,'connection entry is replaced by player, not stacked');
+  document.dispatchEvent({type:'visibilitychange'});await until(()=>network.slice(start).includes('/drive/v3/files')&&!el('addBtn').disabled);
+
+  // Cancellation from the series detail cannot trigger playback when Google responds later.
+  getFlow=await cachedBoot();sectionClick('series');click('mediaGrid','[data-series]',{series:'Serie de espera (2025)'});
+  assert.match(el('seriesHero').innerHTML,/Reanudar/);click('seriesHero','[data-hero-play]',{heroPlay:ep});
+  assert.equal(el('videoConnect').open,true);el('videoConnectCancel').onclick();assert.equal(el('videoConnect').open,false);assert.equal(el('seriesDetail').hidden,false);
+  await getFlow().callback({access_token:'NOT_PERSISTED_TOKEN',expires_in:3600});
+  assert(!playerEvents.includes('prepare:'+ep),'a late Google response cannot play a cancelled episode');
+
+  // A blocked popup closes the loader and restores the movie detail; retry remains available.
+  getFlow=await cachedBoot();sectionClick('movies');click('mediaGrid','[data-open]',{open:m});
+  click('detailBody','[data-play]',{play:m});assert.equal(el('videoConnect').open,true);getFlow().error_callback();
+  assert.equal(el('videoConnect').open,true);assert.equal(el('videoConnectSpinner').hidden,true);assert.equal(el('videoPlayer').hidden,true);assert.equal(el('detail').open,true);assert.match(el('videoConnectStatus').textContent,/se cerró o fue bloqueada/);
+  assert.equal(el('videoConnectCancel').textContent,'Cerrar');el('videoConnectCancel').onclick();assert.equal(el('videoConnect').open,false);
+  click('detailBody','[data-play]',{play:m});assert.equal(el('videoConnect').open,true);history.back();assert.equal(el('videoConnect').open,false);assert.equal(el('detail').open,true);
+  await getFlow().callback({access_token:'NOT_PERSISTED_TOKEN',expires_in:3600});
+  assert.equal(playerEvents.filter(x=>x==='play:'+m).length,1);
+ }finally{files[movie]=oldMovies;files[series]=oldSeries;delete files[show];}
+});
