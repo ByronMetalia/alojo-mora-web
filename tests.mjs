@@ -502,3 +502,33 @@ test('Spanish movie title resolves through Wikidata IMDb and Spanish plot; expli
  const m=await fetchMovieMetadata('Película de ejemplo (2020).mkv',{fetcher});assert.equal(m.id,id);assert.equal(m.title,'Película de ejemplo');assert.equal(m.summary,'Una historia de ejemplo.');assert.equal(m.summaryLanguage,'es');assert.equal(m.originalTitle,'Example Movie');assert.match(m.poster,/tt7654321/);
  assert.equal((await fetchMovieMetadata('unknown',{override:'https://www.imdb.com/title/tt7654321/',fetcher})).id,id);
 });
+
+test('English Wikipedia is an independent poster source for films without Spanish or Cinemeta results',async()=>{
+ const imdb='tt8765432',poster='https://upload.wikimedia.org/wikipedia/en/9/99/fictional-cover.jpg';
+ const fetcher=async raw=>{const u=new URL(raw);
+  if(u.hostname==='v3-cinemeta.strem.io'||u.hostname==='es.wikipedia.org')return movieJSON({});
+  if(u.hostname==='www.wikidata.org')return movieJSON({entities:{Q987:{claims:{P345:[{mainsnak:{datavalue:{value:imdb}}}],P31:[{mainsnak:{datavalue:{value:{id:'Q11424'}}}}],P577:[{mainsnak:{datavalue:{value:{time:'+2019-01-01T00:00:00Z'}}}}]},labels:{en:{value:'Indie Film'}}}}});
+  if(u.searchParams.get('list')==='search')return movieJSON({query:{search:[{pageid:987}]}});
+  if(u.searchParams.has('exintro'))return movieJSON({query:{pages:{987:{pageid:987,title:'Indie Film (2019 film)',pageprops:{wikibase_item:'Q987'},thumbnail:{source:poster},extract:'An independent film.'}}}});
+  return movieJSON({query:{pages:{987:{extract:'Introduction.\n== Plot ==\nAn example plot.\n== Cast ==\nExample'}}}});
+ };
+ const m=await fetchMovieMetadata('Indie Film (2019).mp4',{fetcher});assert.equal(m.id,imdb);assert.equal(m.poster,poster);assert.equal(m.summaryLanguage,'en');assert.equal(m.summary,'An example plot.');assert.match(m.wiki,/en\.wikipedia\.org/);assert.match(m.posterAlternates[0],/images\.metahub\.space/);
+ assert.equal(await fetchMovieMetadata('Indie Film (2001).mp4',{fetcher}),null);
+});
+test('direct Wikidata search gets a Commons film poster when neither Wikipedia has an article',async()=>{
+ const imdb='tt9876543',poster='https://upload.wikimedia.org/wikipedia/commons/thumb/1/12/example.jpg/600px-example.jpg';
+ const fetcher=async raw=>{const u=new URL(raw);
+  if(u.hostname==='commons.wikimedia.org')return movieJSON({query:{pages:{1:{imageinfo:[{thumburl:poster}]}}}});
+  if(u.hostname!=='www.wikidata.org')return movieJSON({});
+  if(u.searchParams.get('action')==='wbsearchentities')return movieJSON({search:[{id:'Q77'}]});
+  return movieJSON({entities:{Q77:{claims:{P345:[{mainsnak:{datavalue:{value:imdb}}}],P31:[{mainsnak:{datavalue:{value:{id:'Q11424'}}}}],P577:[{mainsnak:{datavalue:{value:{time:'+2006-01-01T00:00:00Z'}}}}],P3383:[{mainsnak:{datavalue:{value:'Example.jpg'}}}]},labels:{en:{value:'Example Short'}}}}});
+ };
+ const m=await fetchMovieMetadata('Example Short (2006).mkv',{fetcher});assert.equal(m.poster,poster);assert.equal(m.id,imdb);assert.equal(m.year,2006);
+});
+test('private movie records attach only to local matching videos, never become catalog entries',async()=>{
+ const {localMovieMetadata}=await import('./movie-metadata.js');
+ const filmId='MOVIE_PRIVATE_TEST_001',manifestId='MOVIE_MANIFEST_TEST_01',other='OTHER_VIDEO_TEST_001',record={fileId:filmId,id:'tt1234567',title:'Private film',year:2014,poster:'https://image.tmdb.org/t/p/w500/test.jpg',posterAlternates:['https://evil.test/a','https://pics.filmaffinity.com/valid.jpg'],summary:'Test synopsis'};
+ const calls=[];
+ const list=await scanFolder(exampleMovie,async(path,p)=>{calls.push([path,p]);if(path==='files/'+exampleMovie)return {mimeType:FOLDER_MIME};if(path==='files/'+manifestId)return {version:1,entries:[record,{...record,fileId:'UNRELATED_TEST_FILE_ID'}]};return {files:[{id:filmId,name:'Rename.mkv',mimeType:'video/mp4'},{id:other,name:'Other.mp4',mimeType:'video/mp4'},{id:manifestId,name:'alojo-peliculas.json',mimeType:'application/json',size:'500'}]};},()=>{},'movies');
+ assert.equal(list.length,2);const m=localMovieMetadata(list.find(i=>i.id===filmId).movieOverride);assert.equal(m.title,record.title);assert.deepEqual(m.posterAlternates,['https://pics.filmaffinity.com/valid.jpg']);assert.equal(list.find(i=>i.id===other).movieOverride,undefined);assert.equal(calls.find(([p])=>p==='files/'+manifestId)[1].alt,'media');assert.equal(localMovieMetadata({...record,poster:'https://evil.test/a'}),null);
+});

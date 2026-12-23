@@ -57,11 +57,17 @@ export async function scanFolder(root,request,onProgress=()=>{},kind='books'){
  async function browse(node){
   if(seen.has(node.id))return;seen.add(node.id);
   const children=await listChildren(node.id,request);
+  let movieRows=[];
+  if(kind==='movies'){
+   const manifests=children.filter(f=>f.name==='alojo-peliculas.json'&&f.mimeType!==FOLDER_MIME&&Number(f.size)>0&&Number(f.size)<=262144);
+   if(manifests.length===1){try{const doc=await request('files/'+manifests[0].id,{alt:'media',supportsAllDrives:'true'});if(doc?.version===1&&Array.isArray(doc.entries))movieRows=doc.entries.slice(0,500).filter(r=>r&&typeof r==='object');}catch{/* Continue catalog if optional private metadata is inaccessible. */}}
+  }
   if(kind==='music'){const images=children.map(musicCoverFile).filter(Boolean).sort((a,b)=>rankMusicCover(a)-rankMusicCover(b)||a.name.localeCompare(b.name,'es'));if(images.length)covers.set(node.id,images[0]);}
   for(const f of children){
    if(f.mimeType===FOLDER_MIME)queue.push({id:f.id,path:[...node.path,f.name],ids:[...node.ids,f.id]});
    else if(mediaFormat(f,kind)){
     const item=kind==='books'?classify(f,node.path):classifyMedia(f,node.path,kind);
+    if(kind==='movies'){const matches=movieRows.filter(r=>validId(r.fileId)?r.fileId===f.id:r.file===f.name);if(matches.length===1)item.movieOverride=matches[0];}
     if(kind==='music'){
      const albumIndex=node.path.length>=2?1:0;
      item.musicPath=node.path;item.musicAlbumFolder=node.ids[albumIndex]||'';item.musicTrackFolder=node.id;item.mimeType=f.mimeType;

@@ -1,8 +1,8 @@
 // Film metadata only. Do not send Drive identifiers, OAuth credentials, or paths.
 import {norm} from './library.js';
-const API='https://v3-cinemeta.strem.io',WIKI='https://es.wikipedia.org/w/api.php',DATA='https://www.wikidata.org/w/api.php';
+const API='https://v3-cinemeta.strem.io',WIKI='https://es.wikipedia.org/w/api.php',WIKI_EN='https://en.wikipedia.org/w/api.php',DATA='https://www.wikidata.org/w/api.php';
 const IMDB=/^tt\d{5,12}$/i;
-const imageHosts=new Set(['images.metahub.space','image.tmdb.org','m.media-amazon.com','ia.media-imdb.com','images-na.ssl-images-amazon.com','upload.wikimedia.org']);
+const imageHosts=new Set(['pics.filmaffinity.com','images.metahub.space','image.tmdb.org','m.media-amazon.com','ia.media-imdb.com','images-na.ssl-images-amazon.com','upload.wikimedia.org']);
 const plain=s=>String(s||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
 export function safeMovieImage(raw){try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&imageHosts.has(u.hostname)?u.href:'';}catch{return '';}}
 export function safeMovieLink(raw){try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&['imdb.com','www.imdb.com','m.imdb.com'].includes(u.hostname)&&/^\/title\/tt\d{5,12}\/?$/.test(u.pathname)?u.origin+u.pathname:'';}catch{return '';}}
@@ -37,11 +37,12 @@ async function searchCinema(identity,opts){
  }
  return matches.map(m=>({id:m.id||m.imdb_id,seed:m}));
 }
-async function searchSpanish(identity,opts){
- const q=await json(url(WIKI,{action:'query',list:'search',srsearch:'"'+identity.name+'" película'+(identity.year?' '+identity.year:''),srnamespace:'0',srlimit:'5'}),opts);
+async function searchWiki(identity,opts,lang='es'){
+ const wiki=lang==='es'?WIKI:WIKI_EN;
+ const q=await json(url(wiki,{action:'query',list:'search',srsearch:'"'+identity.name+'" '+(lang==='es'?'película':'film')+(identity.year?' '+identity.year:''),srnamespace:'0',srlimit:'5'}),opts);
  const ids=(q?.query?.search||[]).map(p=>p.pageid).filter(Number.isInteger);
  if(!ids.length)return [];
- const p=await json(url(WIKI,{action:'query',pageids:ids.join('|'),prop:'pageprops|extracts',ppprop:'wikibase_item',exintro:'1',explaintext:'1',exsentences:'3'}),opts);
+ const p=await json(url(wiki,{action:'query',pageids:ids.join('|'),prop:'pageprops|extracts|pageimages',ppprop:'wikibase_item',exintro:'1',explaintext:'1',exsentences:'3',piprop:'thumbnail',pithumbsize:'600',pilicense:'any'}),opts);
  const pages=Object.values(p?.query?.pages||{}).filter(p=>/^Q\d+$/.test(p.pageprops?.wikibase_item||''));
  if(!pages.length)return [];
  const entities=await json(url(DATA,{action:'wbgetentities',ids:pages.map(p=>p.pageprops.wikibase_item).join('|'),props:'claims|labels|aliases|descriptions',languages:'es|en'}),opts);
@@ -49,26 +50,57 @@ async function searchSpanish(identity,opts){
  for(const page of pages){
   const e=entities?.entities?.[page.pageprops.wikibase_item],id=claim(e,'P345').find(v=>typeof v==='string'&&IMDB.test(v));
   const desc=Object.values(e?.descriptions||{}).map(d=>d.value).join(' '),type=claim(e,'P31').map(v=>v?.id);
-  if(!id||!(type.includes('Q11424')||/\b(?:película|pelicula|film|movie)\b/i.test(desc))||/serie de televisión|television series|episodio|episode/i.test(desc))continue;
+  if(!id||!(type.some(t=>['Q11424','Q24862','Q202866','Q506240'].includes(t))||/\b(?:película|pelicula|film|movie|cortometraje)\b/i.test(desc))||/serie de televisión|television series|episodio|episode/i.test(desc))continue;
   const labels=[page.title.replace(/\s*\([^)]*\)\s*$/,''),...Object.values(e?.labels||{}).map(x=>x.value),...Object.values(e?.aliases||{}).flat().map(x=>x.value)];
   const years=yearClaim(e);
   if(identity.year&&years.length&&!years.includes(identity.year)&&!labels.some(x=>same(x,identity.alternate)))continue;
   if(!labels.some(x=>same(x,identity.name)||same(x,identity.alternate)))continue;
-  matches.push({id,localized:plain(page.title.replace(/\s*\([^)]*\)\s*$/,'')),year:identity.year&&years.includes(identity.year)?identity.year:years[0]||null,summary:plain(page.extract).slice(0,650),wiki:'https://es.wikipedia.org/?curid='+page.pageid,pageid:page.pageid});
+  matches.push({id,localized:plain(page.title.replace(/\s*\([^)]*\)\s*$/,'')),year:identity.year&&years.includes(identity.year)?identity.year:years[0]||null,summary:plain(page.extract).slice(0,650),summaryLanguage:lang,poster:safeMovieImage(page.thumbnail?.source),wiki:'https://'+lang+'.wikipedia.org/?curid='+page.pageid,pageid:page.pageid,lang});
  }
  return matches;
 }
+async function searchWikidata(identity,opts){
+ const q=await json(url(DATA,{action:'wbsearchentities',search:identity.name,language:'en',uselang:'en',limit:'8'}),opts);
+ const ids=(q?.search||[]).map(x=>x.id).filter(id=>/^Q\d+$/.test(id));if(!ids.length)return [];
+ const result=await json(url(DATA,{action:'wbgetentities',ids:ids.join('|'),props:'claims|labels|aliases|descriptions',languages:'es|en'}),opts);
+ const matches=[];
+ for(const e of Object.values(result?.entities||{})){
+  const id=claim(e,'P345').find(v=>typeof v==='string'&&IMDB.test(v)),desc=Object.values(e?.descriptions||{}).map(d=>d.value).join(' '),types=claim(e,'P31').map(v=>v?.id),years=yearClaim(e);
+  if(!id||!(types.some(t=>['Q11424','Q24862','Q202866','Q506240'].includes(t))||/\b(?:película|pelicula|film|movie|cortometraje)\b/i.test(desc))||/serie de televisión|television series|episodio|episode/i.test(desc))continue;
+  const labels=[...Object.values(e.labels||{}).map(x=>x.value),...Object.values(e.aliases||{}).flat().map(x=>x.value)];
+  if(!labels.some(x=>same(x,identity.name)||same(x,identity.alternate)))continue;
+  if(identity.year&&!years.includes(identity.year)&&!labels.some(x=>same(x,identity.alternate)))continue;
+  matches.push({id,localized:plain(e.labels?.es?.value||e.labels?.en?.value||identity.name),year:identity.year&&years.includes(identity.year)?identity.year:years[0]||null,summary:'',summaryLanguage:'',wikidata:true,posterName:claim(e,'P3383').find(v=>typeof v==='string')||''});
+ }
+ return matches;
+}
+async function commonsPoster(name,opts){
+ if(!name||name.length>220)return '';
+ const r=await json(url('https://commons.wikimedia.org/w/api.php',{action:'query',titles:'File:'+name,prop:'imageinfo',iiprop:'url',iiurlwidth:'600'}),opts);
+ const info=Object.values(r?.query?.pages||{})[0]?.imageinfo?.[0];return safeMovieImage(info?.thumburl||info?.url);
+}
 const genres={'action':'Acción','adventure':'Aventura','animation':'Animación','comedy':'Comedia','crime':'Crimen','documentary':'Documental','drama':'Drama','family':'Familiar','fantasy':'Fantasía','history':'Historia','horror':'Terror','music':'Música','musical':'Musical','mystery':'Misterio','romance':'Romance','sci-fi':'Ciencia ficción','science fiction':'Ciencia ficción','sport':'Deporte','thriller':'Suspenso','war':'Bélica','western':'Western'};
 const arr=v=>(Array.isArray(v)?v:typeof v==='string'?v.split(','):[]).map(x=>plain(typeof x==='string'?x:x?.name)).filter(Boolean).slice(0,12);
+// Optional private Drive metadata. The app never publishes these entries or sends their file IDs to external providers.
+export function localMovieMetadata(record){
+ if(!record||typeof record!=='object'||!IMDB.test(record.id||'')||!safeMovieImage(record.poster)||typeof record.title!=='string'||!record.title.trim())return null;
+ const id=record.id.toLowerCase(),year=Number(record.year),runtime=Number(record.runtime);
+ const text=(v,n)=>typeof v==='string'?plain(v).slice(0,n):'';
+ return {id,title:text(record.title,160),originalTitle:text(record.originalTitle||record.title,160),year:year>=1880&&year<=2100?year:null,poster:safeMovieImage(record.poster),posterAlternates:(Array.isArray(record.posterAlternates)?record.posterAlternates:[]).map(safeMovieImage).filter(Boolean).slice(0,3),backdrop:safeMovieImage(record.backdrop),summary:text(record.summary,900),summaryLanguage:record.summaryLanguage==='en'?'en':'es',genres:arr(record.genres),runtime:runtime>0&&runtime<=1000?runtime:null,rating:null,director:arr(record.director),cast:arr(record.cast),country:arr(record.country),wiki:'',link:'https://www.imdb.com/title/'+id+'/',private:true};
+}
 export async function fetchMovieMetadata(raw,{override='',fetcher=fetch,signal}={}){
  const opts={fetcher,signal},identity=movieIdentity(override||raw),provided=explicitId(override||raw);
  if(!provided&&(!identity.name||identity.name.length>160||/https?:|[\\/]/i.test(identity.name)))return null;
  let selected;
  if(provided)selected={id:provided};
  else{
-  const [direct,localized]=await Promise.all([searchCinema(identity,opts),searchSpanish(identity,opts)]);
+  const [direct,localized]=await Promise.all([searchCinema(identity,opts),searchWiki(identity,opts)]);
   const choices=new Map();
-  for(const match of [...direct,...localized])choices.set(match.id,{...choices.get(match.id),...match});
+  const add=matches=>{for(const match of matches){const prev=choices.get(match.id)||{};choices.set(match.id,{...prev,...match,localized:prev.localized||match.localized,summary:prev.summary||match.summary,summaryLanguage:prev.summary?prev.summaryLanguage:match.summaryLanguage,poster:prev.poster||match.poster,wiki:prev.wiki||match.wiki,pageid:prev.pageid||match.pageid,lang:prev.lang||match.lang});}};
+  add(direct);add(localized);
+  // English articles can identify films and international shorts that have no Spanish article.
+  if(!choices.size||choices.size===1&&!Array.from(choices.values()).some(m=>m.poster))add(await searchWiki(identity,opts,'en'));
+  if(!choices.size)add(await searchWikidata(identity,opts));
   if(choices.size!==1)return null;
   selected=choices.values().next().value;
  }
@@ -76,17 +108,19 @@ export async function fetchMovieMetadata(raw,{override='',fetcher=fetch,signal}=
  const data=await json(API+'/meta/movie/'+encodeURIComponent(selected.id)+'.json',opts),detail=data?.meta;
  if(detail&&(!valid(detail)||(detail.id||detail.imdb_id)!==selected.id))return null;
  const m=detail||selected.seed;
- if(!m&&!selected.wiki)return null;
+ if(!m&&!selected.wiki&&!selected.wikidata)return null;
  const year=yr(m)||selected.year||null;
  if(!provided&&identity.year&&year&&year!==identity.year&&!same(m?.name,identity.alternate))return null;
- let summary=selected.summary||plain(m?.description).slice(0,900),summaryLanguage=selected.summary?'es':summary?'en':'';
+ let summary=selected.summary||plain(m?.description).slice(0,900),summaryLanguage=selected.summary?(selected.summaryLanguage||'es'):summary?'en':'';
  if(selected.pageid){
-  const wp=await json(url(WIKI,{action:'query',pageids:selected.pageid,prop:'extracts',explaintext:'1',exsectionformat:'wiki',exchars:'10000'}),opts);
+  const wp=await json(url(selected.lang==='en'?WIKI_EN:WIKI,{action:'query',pageids:selected.pageid,prop:'extracts',explaintext:'1',exsectionformat:'wiki',exchars:'10000'}),opts);
   const extract=Object.values(wp?.query?.pages||{})[0]?.extract||'';
-  const plot=extract.match(/(?:^|\n)==\s*(?:sinopsis|argumento|trama|resumen)\s*==\s*\n([\s\S]*?)(?=\n==|$)/i)?.[1];
-  if(plot){summary=plain(plot).slice(0,900);summaryLanguage='es';}
+  const plot=extract.match(/(?:^|\n)==\s*(?:sinopsis|argumento|trama|resumen|plot|synopsis)\s*==\s*\n([\s\S]*?)(?=\n==|$)/i)?.[1];
+  if(plot){summary=plain(plot).slice(0,900);summaryLanguage=selected.lang||'es';}
  }
  const title=selected.localized||plain(m?.name)||identity.name;
  const runtime=Number.parseInt(String(m?.runtime||''),10),rating=Number(m?.imdbRating);
- return {id:selected.id,title,originalTitle:plain(m?.name)||title,year,poster:safeMovieImage(m?.poster)||'https://images.metahub.space/poster/medium/'+selected.id+'/img',backdrop:safeMovieImage(m?.background),summary,summaryLanguage,genres:arr(m?.genres||m?.genre).map(g=>genres[g.toLowerCase()]||g),runtime:Number.isFinite(runtime)&&runtime>0?runtime:null,rating:Number.isFinite(rating)&&rating>0&&rating<=10?rating:null,director:arr(m?.director),cast:arr(m?.cast),country:arr(m?.country),wiki:selected.wiki||'',link:'https://www.imdb.com/title/'+selected.id+'/'};
+ const commons=selected.posterName&&!selected.poster?await commonsPoster(selected.posterName,opts):'';
+ const posters=[...new Set([safeMovieImage(m?.poster),safeMovieImage(selected.poster),commons,'https://images.metahub.space/poster/medium/'+selected.id+'/img'].filter(Boolean))];
+ return {id:selected.id,title,originalTitle:plain(m?.name)||title,year,poster:posters[0],posterAlternates:posters.slice(1),backdrop:safeMovieImage(m?.background),summary,summaryLanguage,genres:arr(m?.genres||m?.genre).map(g=>genres[g.toLowerCase()]||g),runtime:Number.isFinite(runtime)&&runtime>0?runtime:null,rating:Number.isFinite(rating)&&rating>0&&rating<=10?rating:null,director:arr(m?.director),cast:arr(m?.cast),country:arr(m?.country),wiki:selected.wiki||'',link:'https://www.imdb.com/title/'+selected.id+'/'};
 }
