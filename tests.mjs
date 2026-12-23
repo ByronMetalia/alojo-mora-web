@@ -127,3 +127,58 @@ test('late wake lock requests are released after closing and denied requests can
  let attempts=0,retry;const second=createScreenKeeper({request:async()=>{if(++attempts===1)throw Error('Denied');return screenSentinel();},schedule:fn=>{retry=fn;return 1;},cancel:()=>{retry=null;}});
  second.setActive(true);await settle();assert.equal(second.active,false);assert.equal(typeof retry,'function');const run=retry;retry=null;run();await settle();assert.equal(second.active,true);assert.equal(attempts,2);second.setActive(false);await settle();assert.equal(second.active,false);
 });
+
+import {audioPresentationTime,audioSchedule,takeDueFrame,createVideoPlayer} from './video-player.js';
+test('video uses the audible clock, with a bounded latency fallback',()=>{
+ const ctx={state:'running',currentTime:12,baseLatency:.02,outputLatency:.18,getOutputTimestamp:()=>({contextTime:11.75,performanceTime:1000})};
+ assert(Math.abs(audioPresentationTime(ctx,1050)-11.8)<1e-9);
+ assert(Math.abs(audioPresentationTime(ctx,3000)-11.8)<1e-9,'stale timestamp falls back to known latency');
+ ctx.getOutputTimestamp=()=>({contextTime:20,performanceTime:1000});
+ assert.equal(audioPresentationTime(ctx,1050),12,'never lead the render clock');
+ ctx.state='suspended';assert.equal(audioPresentationTime(ctx,1050),12);
+});
+test('audio keeps the original media timestamp after seeking or late delivery, including long movies',()=>{
+ const b={timestamp:3600.25,buffer:{duration:.5}};
+ const s=audioSchedule(b,3600.4,10,9.8);
+ assert(Math.abs(s.when-10)<1e-9);assert(Math.abs(s.offset-.15)<1e-9);assert.equal(s.late,0);
+ const delayed=audioSchedule(b,3600.4,10,10.2);
+ assert(Math.abs(delayed.when-10.212)<1e-9);assert(Math.abs(delayed.offset-.362)<1e-9);
+ assert(Math.abs(delayed.end-3600.75)<1e-9);
+ assert.equal(audioSchedule(b,3600.4,10,11).valid,false,'expired audio cannot extend playable coverage');
+});
+test('frame presentation discards obsolete frames and preserves future frames',()=>{
+ const queue=[0,.04,.08,.12,.16].map(timestamp=>({timestamp,duration:.04}));
+ assert.equal(takeDueFrame(queue,.095).timestamp,.08);
+ assert.deepEqual(queue.map(f=>f.timestamp),[.12,.16]);
+ assert.equal(takeDueFrame(queue,.1),null);assert.equal(takeDueFrame(queue,.16).timestamp,.16);
+ assert.equal(queue.length,0);
+});
+test('actual playback loop uses audible time, draws only latest due frame, and re-buffers both streams on starvation',async()=>{
+ let render=10,rafId=0;const callbacks=new Map(),drawn=[],starts=[],stopped=[],status=[],errors=[];
+ const previousRAF=globalThis.requestAnimationFrame,previousCancel=globalThis.cancelAnimationFrame;
+ globalThis.requestAnimationFrame=fn=>{callbacks.set(++rafId,fn);return rafId;};
+ globalThis.cancelAnimationFrame=id=>callbacks.delete(id);
+ const advance=async time=>{render=time;const batch=[...callbacks.values()];callbacks.clear();batch.forEach(fn=>fn());await settle();};
+ const ctx={state:'running',outputLatency:.2,get currentTime(){return render},getOutputTimestamp(){return {contextTime:render-.201,performanceTime:performance.now()-1}},createGain:()=>({gain:{value:1},connect(){},disconnect(){}}),destination:{},createBufferSource(){return {connect(){},disconnect(){},start(when,offset){starts.push({when,offset})},stop(){stopped.push(1)}}}};
+ const track={async getCodec(){return 'test'},async canDecode(){return true},async getLanguageCode(){return 'spa'},async getName(){return ''},async getDisplayWidth(){return 640},async getDisplayHeight(){return 480}};
+ let resolvePending;
+ const decoderModule={
+  ALL_FORMATS:[],CustomSource:class{},Input:class{async getPrimaryVideoTrack(){return track}async getAudioTracks(){return [track]}async getFirstTimestamp(){return 0}async getDurationFromMetadata(){return 20}dispose(){}},
+  CanvasSink:class{canvases(){let i=0;return {next:async()=>{if(i<4){const timestamp=i++*.04;return {value:{timestamp,duration:.04,canvas:{width:640,height:480,timestamp}},done:false};}return new Promise(resolve=>{resolvePending=resolve})},return:async()=>{resolvePending?.({done:true});return {done:true}}}}},
+  AudioBufferSink:class{async *buffers(){for(let i=0;i<200;i++)yield {timestamp:i*.1,duration:.1,buffer:{duration:.1}}}}
+ };
+ let player;
+ try{
+  player=await createVideoPlayer({decoderModule,item:{id:'TEST_VIDEO_FILE_1234',size:1024},canvas:{width:640,height:480,getContext:()=>({drawImage(f){drawn.push(f.timestamp)}})},getToken:()=>'',audioContext:ctx,onStatus:s=>status.push(s),onUpdate(){},onError:s=>errors.push(s),onTracks(){}});
+  await player.play();await settle();
+  assert.deepEqual(drawn,[0]);assert(Math.abs(starts[0].when-10.25)<1e-8);
+  await advance(10.54);
+  assert.deepEqual(drawn,[0,.08],'skips obsolete .04 frame and never leads audible clock');
+  assert(Math.abs(player.position-.09)<.002);
+  await advance(11.2);
+  assert(status.some(s=>s.includes('Sincronizando audio y vídeo')));
+  assert(stopped.length>0,'audio scheduled ahead is stopped when video stalls');
+  assert(player.position<.2,'resume from last shared buffered point, not ahead of the picture');
+  assert.equal(errors.length,0);
+ }finally{player?.dispose();globalThis.requestAnimationFrame=previousRAF;globalThis.cancelAnimationFrame=previousCancel;}
+});

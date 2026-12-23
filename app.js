@@ -1,6 +1,6 @@
 import {GOOGLE_CLIENT_ID} from './config.js';
 import {scope,norm,esc,validId,folderId,scanCollection,SECTIONS,previewCount,matchScore,safeCover,similarity,episodeInfo,groupEpisodes,compareEpisodes} from './library.js';
-import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect} from './video-player.js?v=20261222-cinema1';
+import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect} from './video-player.js?v=20261222-avsync1';
 import {seriesIdentity,fetchSeriesMetadata,safeSeriesImage,safeSeriesLink} from './series-metadata.js?v=20261222-series3';
 import {normalizeBrightness,brightnessFromSwipe,BRIGHTNESS_MIN,BRIGHTNESS_MAX,createScreenKeeper} from './player-comfort.js?v=20261222-comfort1';
 const $=id=>document.getElementById(id);
