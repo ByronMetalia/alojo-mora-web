@@ -1,10 +1,10 @@
 import {esc} from './library.js?v=20261222-music2';
-import {musicKey,musicGroups,readMusicTags,fetchMusicBlob,createMusicPlayer} from './music.js?v=20261222-music2';
+import {musicKey,musicGroups,readMusicTags,fetchMusicBlob,createMusicPlayer} from './music.js?v=20261222-music3';
 
 const $=id=>document.getElementById(id), seconds=s=>{const n=Math.max(0,Math.floor(Number(s)||0));return (n>=3600?Math.floor(n/3600)+':':'')+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(n%60).padStart(2,'0');};
 const plural=(n,s,p)=>n+' '+(n===1?s:p);
 export function createMusicUI(host){
- let tags=new Map(),tagArt=new Map(),folderArt=new Map(),cacheChecked=new Set(),coverChecked=new Set(),tagTried=new Set(),coverTried=new Set(),jobs=new Map(),running=null,timer=null,generation=0,queueSignature='',sessionSignature='',revision=0,indexRevision=-1,indexItems=null,indexValue=null,lastLoading=false;
+ let tags=new Map(),tagArt=new Map(),folderArt=new Map(),cacheChecked=new Set(),coverChecked=new Set(),tagTried=new Set(),coverTried=new Set(),jobs=new Map(),running=null,timer=null,generation=0,queueSignature='',sessionSignature='',revision=0,indexRevision=-1,indexItems=null,indexValue=null,lastLoading=false,queueCurrent='';
  const index=()=>{const items=host.items();if(indexItems!==items||indexRevision!==revision){indexItems=items;indexRevision=revision;indexValue=musicGroups(items,item=>tags.get(musicKey(item)));}return indexValue;};
  const coverKey=c=>c.id+':'+(c.modifiedTime||'');
  const artUrl=(a,track=null)=>track&&tagArt.get(musicKey(track.item))||a?.tracks.map(t=>tagArt.get(musicKey(t.item))).find(Boolean)||a?.cover&&folderArt.get(coverKey(a.cover))||'';
@@ -14,7 +14,7 @@ export function createMusicUI(host){
  function installArt(map,key,blob){if(!(blob instanceof Blob)||!blob.size||!/^image\/(jpeg|png|webp|gif)$/i.test(blob.type)||blob.size>8*1024*1024||map.has(key))return;map.set(key,URL.createObjectURL(blob));}
  function rememberTags(item,data,session){if(!data||typeof data!=='object'||!host.same(session))return;const key=musicKey(item);tags.set(key,data);revision++;cacheChecked.add(key);installArt(tagArt,key,data.picture);if(session.remembered)void host.cacheWrite(session.namespace+'music-tag:'+key,data);}
  function notify(){if(timer)return;const stamp=generation;timer=setTimeout(()=>{timer=null;if(stamp!==generation)return;if(host.viewActive())host.refresh();updatePlayer(player.snapshot());},80);}
- function stopMetadata(){jobs.clear();running?.ctrl.abort();}
+ function stopMetadata(){jobs.clear();running?.ctrl.abort();player.cancelPrime();}
  function reset({stop=true}={}){generation++;stopMetadata();running=null;clearTimeout(timer);timer=null;for(const map of [tagArt,folderArt]){for(const url of map.values())URL.revokeObjectURL(url);map.clear();}tags.clear();revision++;indexItems=null;indexValue=null;cacheChecked.clear();coverChecked.clear();tagTried.clear();coverTried.clear();if(stop)player.stop();}
  async function loadFolderArt(c,session,signal,priority=false){
   if(!c)return;const key=coverKey(c);if(folderArt.has(key))return;
@@ -72,28 +72,31 @@ export function createMusicUI(host){
    count=all.length;more=lib.artistList.length>limit||lib.albumList.length>limit||loose.length>limit;
    if(count)html=heading('Artistas',plural(lib.artistList.length,'artista','artistas'))+'<div class="music-artist-grid">'+lib.artistList.slice(0,limit).map(artistCard).join('')+'</div>'+heading('Álbumes',plural(lib.albumList.length,'disco','discos'))+'<div class="music-album-grid">'+lib.albumList.slice(0,limit).map(albumCard).join('')+'</div>'+(loose.length?heading('Pistas sueltas')+trackList(loose):'');
   }
+  if(a&&!favorites&&!recent)player.prime(a.tracks[0]?.item);else player.cancelPrime();
   prepare(preferred);return {html,count,more,lib};
  }
  async function load(item,{signal,preload,report}){
+  if(!preload){jobs.clear();running?.ctrl.abort();}
   if(!host.connected()){
    if(preload)throw Error('No conectado.');
    report('Conectando con Google…');await host.authorize(signal,report);
   }
   if(signal.aborted)throw new DOMException('Cancelado','AbortError');
   report('Cargando pista desde Drive…');
-  return fetchMusicBlob({item,signal,getToken:()=>host.tokenFor(item.id),onUnauthorized:host.unauthorized});
+  return fetchMusicBlob({item,signal,getToken:()=>host.tokenFor(item.id),onUnauthorized:host.unauthorized,onProgress:p=>{if(!preload)report('Cargando pista desde Drive… '+p+'%');}});
  }
- const player=createMusicPlayer({audio:$('musicAudio'),load,canPreload:()=>host.connected()&&host.viewCanPlay(),onChange:updatePlayer,onLoaded:async(item,blob)=>{
+ const player=createMusicPlayer({audio:$('musicAudio'),load,canPreload:item=>host.connected()&&host.viewCanPlay()&&!!host.tokenFor(item.id),onChange:updatePlayer,onLoaded:async(item,blob)=>{
   const session=host.session(),key=musicKey(item);if(!host.same(session))return;
   if(!tags.has(key))try{const data=await readMusicTags({item,blob});if(host.same(session)){rememberTags(item,data,session);notify();}}catch{}
   if(host.same(session)&&!tagArt.has(key)&&item.musicCover){const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),12000);try{await loadFolderArt(item.musicCover,session,ctrl.signal,true);if(host.same(session))notify();}finally{clearTimeout(timeout);}}
  }});
- function startTrack(id){const lib=index(),t=lib.tracks.get(id),a=t&&lib.albums.get(t.albumKey);if(!a)return false;player.start(a.tracks.map(x=>x.item),id);return true;}
- function startAlbum(key,shuffle=false){const a=index().albums.get(key);if(!a)return false;player.start(a.tracks.map(x=>x.item),null,shuffle);return true;}
+ function startTrack(id){const lib=index(),t=lib.tracks.get(id),a=t&&lib.albums.get(t.albumKey);if(!a)return false;jobs.clear();running?.ctrl.abort();player.start(a.tracks.map(x=>x.item),id);return true;}
+ function startAlbum(key,shuffle=false){const a=index().albums.get(key);if(!a)return false;jobs.clear();running?.ctrl.abort();player.start(a.tracks.map(x=>x.item),null,shuffle);return true;}
  function setHTML(id,markup){const n=$(id);if(n.innerHTML!==markup)n.innerHTML=markup;}
+ function revealCurrent(){const panel=$('musicQueue'),row=panel.querySelector?.('[aria-current=true]');if(row&&panel.clientHeight){const top=row.offsetTop,bottom=top+row.offsetHeight;if(top<panel.scrollTop)panel.scrollTop=top;else if(bottom>panel.scrollTop+panel.clientHeight)panel.scrollTop=bottom-panel.clientHeight;}}
  function updatePlayer(s){
   const current=s.current,visible=!!current;$('musicMini').hidden=!visible;document.body?.classList.toggle('music-active',visible);
-  if(!current){setSession(null);lastLoading=false;return;}
+  if(!current){setSession(null);lastLoading=false;queueSignature=queueCurrent='';$('musicQueue').innerHTML='';$('musicQueueCount').textContent='';return;}
   const lib=index(),t=lib.tracks.get(current.id);if(!t)return;
   const a=lib.albums.get(t.albumKey),url=artUrl(a,t),artMarkup=art(url);
   setHTML('musicMiniArt',artMarkup);setHTML('musicNowArt',artMarkup);
@@ -108,7 +111,15 @@ export function createMusicUI(host){
   $('musicPrevious').disabled=s.index===0&&!s.duration;$('musicNext').disabled=$('musicMiniNext').disabled=s.index===s.queue.length-1&&s.repeat!=='all';
   $('musicShuffle').setAttribute('aria-pressed',String(s.shuffle));$('musicRepeat').setAttribute('aria-pressed',String(s.repeat!=='off'));$('musicRepeat').textContent=s.repeat==='one'?'↻¹':'↻';$('musicRepeat').title=s.repeat==='one'?'Repetir canción':s.repeat==='all'?'Repetir álbum':'Repetición desactivada';
   const fav=host.favorite(current.id);$('musicNowFavorite').textContent=fav?'♥':'♡';$('musicNowFavorite').setAttribute('aria-pressed',String(fav));
-  const upcoming=s.queue.slice(Math.max(0,s.index));const sig=JSON.stringify([s.index,upcoming.map(x=>[x.id,lib.tracks.get(x.id)?.title])]);if(sig!==queueSignature){queueSignature=sig;$('musicQueueCount').textContent=plural(upcoming.length,'pista','pistas');$('musicQueue').innerHTML=upcoming.map((x,i)=>'<button data-music-queue="'+esc(x.id)+'" aria-current="'+(i===0)+'"><span>'+(i===0?'♫':i+1)+'</span><span>'+esc(lib.tracks.get(x.id)?.title||x.title)+'</span></button>').join('');}
+  // Keep all tracks, including those already played. Only the queue scrolls.
+  const list=s.queue,sig=JSON.stringify([s.index,list.map(x=>[x.id,lib.tracks.get(x.id)?.title])]);
+  if(sig!==queueSignature){
+   const panel=$('musicQueue'),oldTop=panel.scrollTop||0,changed=queueCurrent!==current.id;queueSignature=sig;queueCurrent=current.id;
+   $('musicQueueCount').textContent=(s.index+1)+' de '+list.length;
+   panel.innerHTML=list.map((x,i)=>'<button type="button" data-music-queue="'+esc(x.id)+'" aria-current="'+(i===s.index)+'"'+(i<s.index?' class="played"':'')+'><span>'+(i===s.index?'♫':i+1)+'</span><span>'+esc(lib.tracks.get(x.id)?.title||x.title)+'</span></button>').join('');
+   panel.scrollTop=oldTop;
+   if(changed)revealCurrent();
+  }
   for(const button of document.querySelectorAll('[data-music-track]'))button.closest('.music-track')?.classList.toggle('active',button.dataset.musicTrack===current.id);
   if(host.viewCanPlay())setSession(s,t,a,url);else setSession(null);
   const finishedLoading=lastLoading&&!s.loading;lastLoading=s.loading;if(finishedLoading&&host.viewActive())prepare();else if(!s.loading&&host.viewActive()&&!running&&jobs.size)void run();
@@ -131,5 +142,5 @@ export function createMusicUI(host){
  $('musicNowFavorite').onclick=()=>{const t=player.snapshot().current;if(t){host.toggleFavorite(t.id);updatePlayer(player.snapshot());}};
  $('musicExpand').onclick=host.openPlayer;$('musicMinimize').onclick=host.minimizePlayer;$('musicStop').onclick=$('musicPlayerStop').onclick=()=>{player.stop();host.minimizePlayer();};
  $('musicDialog').addEventListener('cancel',e=>{e.preventDefault();host.minimizePlayer();});
- return {index,art,albumArt,trackArt,render,prepare,stopMetadata,reset,startTrack,startAlbum,player,refresh:()=>updatePlayer(player.snapshot()),pauseForVideo:()=>{if(player.snapshot().current){player.suspend();setSession(null);}}};
+ return {index,art,albumArt,trackArt,render,prepare,stopMetadata,reset,startTrack,startAlbum,player,revealCurrent,refresh:()=>updatePlayer(player.snapshot()),pauseForVideo:()=>{if(player.snapshot().current){player.suspend();setSession(null);}}};
 }

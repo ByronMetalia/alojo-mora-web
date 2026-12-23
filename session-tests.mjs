@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./music-ui.js?v=20261222-music2'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261222-music2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./music-ui.js?v=20261222-music3'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261222-music2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -245,6 +245,15 @@ test('music hierarchy, saved cover fallback, playback after Google reconnect, qu
   assert.equal(el('musicNowTitle').textContent,'Uno');assert(rawReads.every(x=>x[1]==='Bearer NOT_PERSISTED_TOKEN'));
   el('musicAudio').emit('ended');await until(()=>el('musicNowTitle').textContent==='Dos etiquetada'&&!el('musicAudio').paused);
   el('musicNowFavorite').onclick();await until(()=>persisted.get(ns+'preferences')?.[b]?.favorite);
+  assert.equal(el('musicQueueCount').textContent,'2 de 2');
+  assert.equal((el('musicQueue').innerHTML.match(/data-music-queue=/g)||[]).length,2,'previous songs stay in the queue');
+  assert.match(el('musicQueue').innerHTML,new RegExp('data-music-queue="'+a+'" aria-current="false"'));
+  assert.match(el('musicQueue').innerHTML,new RegExp('data-music-queue="'+b+'" aria-current="true"'));
+  click('musicQueue','[data-music-queue]',{musicQueue:a});await until(()=>el('musicNowTitle').textContent==='Uno'&&!el('musicAudio').paused);
+  assert.equal(el('musicQueueCount').textContent,'1 de 2');
+  click('musicQueue','[data-music-queue]',{musicQueue:b});await until(()=>el('musicNowTitle').textContent==='Dos etiquetada'&&!el('musicAudio').paused);
+  el('musicAudio').currentTime=35;el('musicPrevious').onclick();await until(()=>el('musicNowTitle').textContent==='Uno'&&!el('musicAudio').paused);
+  assert.equal(el('musicQueueCount').textContent,'1 de 2');
   el('musicMinimize').onclick();assert.equal(el('musicDialog').open,false);assert.equal(el('musicMini').hidden,false);assert.equal(el('musicAudio').paused,false);
   history.back();assert.match(el('mediaGrid').innerHTML,/Discografía/);history.back();assert.match(el('mediaGrid').innerHTML,/Artistas/);sectionClick('books');assert.equal(el('musicAudio').paused,false,'audio continues while browsing');
   el('musicMiniPlay').onclick();assert.equal(el('musicAudio').paused,true);el('musicStop').onclick();assert.equal(el('musicMini').hidden,true);

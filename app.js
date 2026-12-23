@@ -1,5 +1,5 @@
 import {GOOGLE_CLIENT_ID} from './config.js';
-import {createMusicUI} from './music-ui.js?v=20261222-music2';
+import {createMusicUI} from './music-ui.js?v=20261222-music3';
 import {scope,norm,esc,validId,folderId,scanCollection,SECTIONS,previewCount,matchScore,safeCover,similarity,episodeInfo,groupEpisodes,compareEpisodes} from './library.js?v=20261222-music2';
 import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect,normalizeAudioDelay} from './video-player.js?v=20261222-native1';
 import {seriesIdentity,fetchSeriesMetadata,safeSeriesImage,safeSeriesLink} from './series-metadata.js?v=20261222-series3';
@@ -199,7 +199,7 @@ function restoreNavigation(frame){
   stopMovieHero();cancelPendingVideoConnection();if($('musicDialog').open)$('musicDialog').close();if(videoOpen())closeVideo();if($('reader').open){cancelPreview();$('reader').close();}if($('detail').open)$('detail').close();if($('manage').open)$('manage').close();closeMenu();
   ({homeScreen,section,view,query,genre,author,format,sort,limit,globalLimit,mediaGroup,mediaSort,mediaOnlyFavorites,mediaOnlyWatching,mediaLimit,selectedSeries,selectedSeason,musicArtistKey,musicAlbumKey}=frame.screen);
   $('search').value=query;$('clearSearch').hidden=!query;$('mediaFavorites').checked=mediaOnlyFavorites;render();
-  if(canBrowse()){if(frame.layer==='detail'||frame.layer==='video')showDetail(frame.id);else if(frame.layer==='reader'){if(connected())void openPreview(frame.id);else showDetail(frame.id);}else if(frame.layer==='manage')manage();else if(frame.layer==='menu')showMenu();else if(frame.layer==='music-player'&&musicUI?.player.snapshot().current)$('musicDialog').showModal();}
+  if(canBrowse()){if(frame.layer==='detail'||frame.layer==='video')showDetail(frame.id);else if(frame.layer==='reader'){if(connected())void openPreview(frame.id);else showDetail(frame.id);}else if(frame.layer==='manage')manage();else if(frame.layer==='menu')showMenu();else if(frame.layer==='music-player'&&musicUI?.player.snapshot().current){$('musicDialog').showModal();musicUI.revealCurrent();}}
   window.scrollTo?.({top:frame.screen.scroll||0,behavior:'instant'});
  }finally{navRestoring=false;}
  const after=navAfterPop;navAfterPop=null;after?.();
@@ -273,7 +273,7 @@ function openMusicAlbum(key){
  const a=musicUI?.index().albums.get(key);if(!a)return;rememberNavigation();homeScreen=false;section='music';musicArtistKey=a.artistKey;musicAlbumKey=key;mediaOnlyFavorites=false;mediaSort='title';query='';$('search').value='';$('clearSearch').hidden=true;mediaLimit=48;render();window.scrollTo?.({top:0,behavior:'instant'});addNavigation('music-album');
 }
 function backMusic(){if(['music-artist','music-album'].includes(navCurrent?.layer)){navBack();return;}if(musicAlbumKey)musicAlbumKey='';else musicArtistKey='';render();}
-function openMusicPlayer(){if(!musicUI?.player.snapshot().current||videoOpen()||$('musicDialog').open)return;rememberNavigation();$('musicDialog').showModal();addNavigation('music-player');}
+function openMusicPlayer(){if(!musicUI?.player.snapshot().current||videoOpen()||$('musicDialog').open)return;rememberNavigation();$('musicDialog').showModal();musicUI.revealCurrent();addNavigation('music-player');}
 function minimizeMusicPlayer(){if(!$('musicDialog').open&&navCurrent?.layer!=='music-player')return;if(navCurrent?.layer==='music-player')navBack();else $('musicDialog').close();}
 function playMusicTrack(id){if(videoOpen())return;if(musicUI?.startTrack(id))openMusicPlayer();}
 function playMusicAlbum(id,shuffle=false){if(videoOpen())return;if(musicUI?.startAlbum(id,shuffle))openMusicPlayer();}

@@ -358,8 +358,7 @@ test('audio player auto-next, prefetch, shuffle, no duplicate playback, repeat a
  p.start(items,items[0].id);await wait(()=>p.snapshot().playing&&loaded.some(x=>x[0]===items[1].id&&x[1]));
  audio.emit('ended');await wait(()=>p.snapshot().playing&&p.snapshot().current.id===items[1].id);
  assert.equal(loaded.filter(x=>x[0]===items[1].id).length,1,'preloaded next song is reused');
- p.seek(20);assert.equal(audio.currentTime,20);p.previous();assert.equal(audio.currentTime,0);
- p.previous();await wait(()=>p.snapshot().playing&&p.snapshot().current.id===items[0].id);
+ p.seek(20);assert.equal(audio.currentTime,20);p.previous();await wait(()=>p.snapshot().playing&&p.snapshot().current.id===items[0].id);assert.equal(loaded.filter(x=>x[0]===items[0].id).length,1,'previous uses memory, not a second Drive request');p.previous();assert.equal(audio.currentTime,0);
  p.toggleShuffle();assert.equal(p.snapshot().shuffle,true);assert.equal(new Set(p.snapshot().queue.map(x=>x.id)).size,3);
  p.choose(items[2].id);await wait(()=>p.snapshot().playing&&p.snapshot().current.id===items[2].id);
  p.cycleRepeat();p.cycleRepeat();assert.equal(p.snapshot().repeat,'one');audio.currentTime=119;audio.emit('ended');await wait(()=>audio.currentTime===0&&p.snapshot().playing);
@@ -395,4 +394,20 @@ test('WAV and mislabeled WAP are indexed and valid PCM WAVE is served as audio/w
  await assert.rejects(fetchMusicBlob({item,getToken:()=> 'test-token',fetcher:()=>new Response('fake')}),/cabecera WAV/);
  const mislabeled=await fetchMusicBlob({item:{...item,format:'MP3',size:bytes.length},getToken:()=> 'test-token',fetcher:()=>new Response(bytes)});
  assert.equal(mislabeled.type,'audio/wav');
+});
+
+
+test('music primes only the selected album first track, reuses it, and discards memory on stop or lost authorization',async()=>{
+ const handlers=new Map(),audio={paused:true,currentTime:0,duration:40,addEventListener(n,fn){handlers.set(n,fn)},pause(){this.paused=true;handlers.get('pause')?.()},async play(){this.paused=false;handlers.get('playing')?.()},load(){this.currentTime=0},removeAttribute(){this.src=''}};
+ let connected=true,loads=[],urls=0;const items=[{id:'TRACK_EXAMPLE_PRIME_01',size:1024,modifiedTime:'v1'},{id:'TRACK_EXAMPLE_PRIME_02',size:1024,modifiedTime:'v1'}];
+ const player=createMusicPlayer({audio,load:async(item,o)=>{loads.push([item.id,o.preload]);return new Blob([new Uint8Array(1024)])},canPreload:()=>connected,createUrl:()=> 'blob:prime-'+ ++urls,revokeUrl:()=>{}});
+ const wait=async fn=>{for(let i=0;i<80&&!fn();i++)await new Promise(r=>setTimeout(r,2));assert(fn());};
+ player.prime(items[0]);player.prime(items[0]);await wait(()=>loads.length===1);
+ assert.deepEqual(loads,[[items[0].id,true]]);assert.equal(player.snapshot().current,null);
+ player.start(items);await wait(()=>player.snapshot().playing&&loads.some(x=>x[0]===items[1].id));assert.equal(loads.filter(x=>x[0]===items[0].id).length,1);
+ player.next();await wait(()=>player.snapshot().playing&&player.snapshot().index===1);assert.equal(loads.filter(x=>x[0]===items[1].id).length,1);
+ player.choose(items[0].id);await wait(()=>player.snapshot().playing&&player.snapshot().index===0);assert.equal(loads.filter(x=>x[0]===items[0].id).length,1);
+ connected=false;player.choose(items[1].id);await wait(()=>player.snapshot().playing&&player.snapshot().index===1);assert.equal(loads.filter(x=>x[0]===items[1].id).length,2,'no cached playback when authorization is unavailable');
+ player.stop();connected=true;player.start(items);await wait(()=>player.snapshot().playing);assert.equal(loads.filter(x=>x[0]===items[0].id).length,2,'stopping clears private audio memory');
+ player.stop();
 });

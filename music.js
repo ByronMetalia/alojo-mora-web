@@ -53,7 +53,7 @@ export async function readMusicTags({item,blob,getToken,signal,onUnauthorized,de
 }
 const audioTypes={MP3:'audio/mpeg',M4A:'audio/mp4',M4B:'audio/mp4',AAC:'audio/aac',FLAC:'audio/flac',WAV:'audio/wav',WAVE:'audio/wav',WAP:'audio/wav',OGG:'audio/ogg',OGA:'audio/ogg',OPUS:'audio/ogg',AIFF:'audio/aiff',AIF:'audio/aiff',WMA:'audio/x-ms-wma',ALAC:'audio/mp4',AMR:'audio/amr'};
 export const MAX_AUDIO_BYTES=96*1024*1024;
-export async function fetchMusicBlob({item,getToken,signal,onUnauthorized=()=>{},cover=false,fetcher=fetch}){
+export async function fetchMusicBlob({item,getToken,signal,onUnauthorized=()=>{},cover=false,fetcher=fetch,onProgress=()=>{}}){
  const max=cover?8*1024*1024:MAX_AUDIO_BYTES,format=String(item.format||'').toUpperCase(),declaredType=String(item.mimeType||'').toLowerCase().split(';')[0].trim();
  let type=cover?item.mimeType:audioTypes[format]||(/^audio\//.test(declaredType)?declaredType:'application/octet-stream');
  if(!cover&&/^(audio|application)\/(x-wav|wav|wave|vnd\.wave)$/.test(type))type='audio/wav';
@@ -65,7 +65,7 @@ export async function fetchMusicBlob({item,getToken,signal,onUnauthorized=()=>{}
  if(!r.ok){await r.body?.cancel().catch(()=>{});throw Error('No se pudo cargar desde Drive ('+r.status+').');}
  if(Number(r.headers.get('content-length'))>max){await r.body?.cancel().catch(()=>{});throw Error('Archivo demasiado grande.');}
  const reader=r.body?.getReader();if(!reader)throw Error('Drive no entregó el archivo.');
- let total=0;const chunks=[];try{while(true){const {value,done}=await reader.read();if(done)break;total+=value.byteLength;if(total>max)throw Error('Archivo demasiado grande.');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+ let total=0,reported=-1;const chunks=[],expected=Number(r.headers.get('content-length'))||Number(item.size)||0;try{while(true){const {value,done}=await reader.read();if(done)break;total+=value.byteLength;if(total>max)throw Error('Archivo demasiado grande.');chunks.push(value);if(expected>0){const pct=Math.min(100,Math.floor(100*total/expected));if(pct>=reported+10||pct===100&&reported!==100){reported=pct;onProgress(pct);}}}}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
  if(!total)throw Error('Archivo vacío.');
  const blob=new Blob(chunks,{type});
  if(cover)return blob;
@@ -90,17 +90,25 @@ export function musicPlaybackError(audio,item,error){
 }
 export function createMusicPlayer({audio,load,onChange=()=>{},onLoaded=()=>{},canPreload=()=>false,createUrl=blob=>URL.createObjectURL(blob),revokeUrl=url=>URL.revokeObjectURL(url),random=Math.random}){
  let original=[],queue=[],index=-1,current=null,shuffle=false,repeat='off',loading=false,message='',playing=false,error=false,controller=null,generation=0,url='',preload=null;
+ // Temporary, account-scoped LRU: only a few recently loaded tracks, never written to disk.
+ const MEMORY_LIMIT=48*1024*1024,PREFETCH_LIMIT=24*1024*1024,recent=new Map();let recentBytes=0;
+ function cached(item){const key=musicKey(item),blob=recent.get(key);if(blob){recent.delete(key);recent.set(key,blob);}return blob||null;}
+ function remember(item,blob){if(!(blob instanceof Blob)||blob.size>MEMORY_LIMIT)return;const key=musicKey(item),old=recent.get(key);if(old){recentBytes-=old.size;recent.delete(key);}recent.set(key,blob);recentBytes+=blob.size;while(recentBytes>MEMORY_LIMIT){const k=recent.keys().next().value;recentBytes-=recent.get(k).size;recent.delete(k);}}
+ function clearRecent(){recent.clear();recentBytes=0;}
  const snapshot=()=>({current,queue:[...queue],index,shuffle,repeat,loading,message,playing,error,position:url?Number(audio.currentTime)||0:0,duration:url&&Number.isFinite(audio.duration)?audio.duration:0});
  const emit=()=>onChange(snapshot());
  function dropPreload(){if(preload){preload.ctrl.abort();preload=null;}}
  function release(){audio.pause();if(url){audio.removeAttribute('src');audio.load?.();revokeUrl(url);url='';}playing=false;}
  function candidate(){if(repeat==='one')return current;return queue[index+1]||(repeat==='all'?queue[0]:null);}
- function warm(){
-  if(!playing||loading||!canPreload())return;const next=candidate();
-  if(!next||next.id===current?.id||!next.size||next.size>12*1024*1024){dropPreload();return;}
-  if(preload?.id===next.id)return;dropPreload();const ctrl=new AbortController(),job={id:next.id,ctrl,promise:null};preload=job;
-  job.promise=Promise.resolve().then(()=>load(next,{signal:ctrl.signal,preload:true,report:()=>{}})).catch(()=>null);
+ function prepareTrack(item){
+  if(!item||item.id===current?.id||!item.size||item.size>PREFETCH_LIMIT||!canPreload(item)||recent.has(musicKey(item))){dropPreload();return;}
+  const key=musicKey(item);if(preload?.key===key)return;
+  dropPreload();const ctrl=new AbortController(),job={key,ctrl,promise:null};preload=job;
+  job.promise=Promise.resolve().then(()=>ctrl.signal.aborted?null:load(item,{signal:ctrl.signal,preload:true,report:()=>{}})).catch(()=>null);
  }
+ function warm(){if(playing&&!loading)prepareTrack(candidate());}
+ function prime(item){if(!current&&!loading)prepareTrack(item);}
+ function cancelPrime(){if(!current)dropPreload();}
  async function attemptPlay(g=generation){
   if(!url||g!==generation)return;
   try{await audio.play();if(g!==generation)return;playing=!audio.paused;loading=false;error=false;message='';emit();warm();}
@@ -108,14 +116,14 @@ export function createMusicPlayer({audio,load,onChange=()=>{},onLoaded=()=>{},ca
  }
  async function select(i){
   const item=queue[i];if(!item)return;const g=++generation;controller?.abort();const ctrl=new AbortController();controller=ctrl;
-  const ready=preload?.id===item.id?preload:null;if(ready){preload=null;ctrl.signal.addEventListener('abort',()=>ready.ctrl.abort(),{once:true});}else dropPreload();
+  const authorized=canPreload(item),hit=authorized?cached(item):null;const ready=authorized&&!hit&&preload?.key===musicKey(item)?preload:null;if(ready){preload=null;ctrl.signal.addEventListener('abort',()=>ready.ctrl.abort(),{once:true});}else dropPreload();
   current=item;index=i;loading=true;error=false;message='Cargando pista…';release();emit();
   const report=s=>{if(g===generation){message=s;emit();}};
   try{
-   let blob=ready?await ready.promise:null;if(ctrl.signal.aborted||g!==generation)return;
+   let blob=hit||(ready?await ready.promise:null);if(ctrl.signal.aborted||g!==generation)return;
    if(!blob)blob=await load(item,{signal:ctrl.signal,preload:false,report});
    if(ctrl.signal.aborted||g!==generation)return;
-   url=createUrl(blob);audio.src=url;audio.load?.();report('Preparando audio…');
+   remember(item,blob);url=createUrl(blob);audio.src=url;audio.load?.();report('Preparando audio…');
    void Promise.resolve(onLoaded(item,blob)).catch(()=>{});await attemptPlay(g);
   }catch(e){if(ctrl.signal.aborted||g!==generation)return;loading=false;playing=false;error=true;message=e?.message||'No se pudo cargar la pista.';emit();}
  }
@@ -131,10 +139,10 @@ export function createMusicPlayer({audio,load,onChange=()=>{},onLoaded=()=>{},ca
   if(repeat==='all'&&queue.length){void select(0);return;}
   if(auto){playing=false;loading=false;message='Álbum terminado';emit();}
  }
- function previous(){if(!current)return;if(url&&audio.currentTime>3){audio.currentTime=0;emit();return;}if(index>0)void select(index-1);else if(url){audio.currentTime=0;emit();}}
+ function previous(){if(!current)return;if(index>0)void select(index-1);else if(url){audio.currentTime=0;emit();}}
  function toggle(){if(!current)return;if(loading){suspend();return;}if(playing){audio.pause();playing=false;emit();return;}if(url&&!error){void attemptPlay();return;}void select(index);}
  function suspend(){if(loading){generation++;controller?.abort();dropPreload();release();loading=false;message='En pausa';}else audio.pause();playing=false;emit();}
- function stop(){generation++;controller?.abort();dropPreload();release();original=[];queue=[];index=-1;current=null;loading=playing=error=false;message='';emit();}
+ function stop(){generation++;controller?.abort();dropPreload();clearRecent();release();original=[];queue=[];index=-1;current=null;loading=playing=error=false;message='';emit();}
  function toggleShuffle(){shuffle=!shuffle;if(current){queue=shuffle?[...queue.slice(0,index+1),...shuffled(original.filter(x=>!queue.slice(0,index+1).some(y=>y.id===x.id)),random)]:[...original];index=queue.findIndex(x=>x.id===current.id);dropPreload();warm();}emit();}
  function cycleRepeat(){repeat=repeat==='off'?'all':repeat==='all'?'one':'off';dropPreload();warm();emit();}
  function seek(value){if(url&&Number.isFinite(audio.duration)){audio.currentTime=Math.max(0,Math.min(audio.duration,Number(value)||0));emit();}}
@@ -143,5 +151,5 @@ export function createMusicPlayer({audio,load,onChange=()=>{},onLoaded=()=>{},ca
  audio.addEventListener('pause',()=>{if(!current||!url)return;playing=false;emit();});
  audio.addEventListener('ended',()=>{if(current&&url)next(true);});
  audio.addEventListener('error',()=>{if(!current||!url)return;playing=loading=false;error=true;message=musicPlaybackError(audio,current);emit();});
- return {snapshot,start,next,previous,toggle,suspend,stop,toggleShuffle,cycleRepeat,seek,choose:id=>{const i=queue.findIndex(x=>x.id===id);if(i>=0)void select(i)}};
+ return {snapshot,start,next,previous,prime,cancelPrime,toggle,suspend,stop,toggleShuffle,cycleRepeat,seek,choose:id=>{const i=queue.findIndex(x=>x.id===id);if(i>=0)void select(i)}};
 }
