@@ -18,6 +18,24 @@ function openBook(v){
  const key=String(v?.key||'');if(!/^\/works\/OL\d+W$/.test(key)||!clean(v.title,220))return null;
  return {id:'ol:'+key.slice(7),title:clean(v.title,220),author:asArray(v.author_name).map(x=>clean(x,100)).join(', '),description:'',cover:Number.isInteger(v.cover_i)&&v.cover_i>0?'https://covers.openlibrary.org/b/id/'+v.cover_i+'-M.jpg?default=false':'',publisher:clean(asArray(v.publisher)[0],140),year:Number(v.first_publish_year)||null,language:asArray(v.language).includes('spa')?'es':'',isbn:isbnList(v.isbn),genres:asArray(v.subject).map(x=>clean(x,100)).filter(Boolean).slice(0,8),pages:null,source:'Open Library',link:'https://openlibrary.org'+key};
 }
+// One automatic review per file revision and access mode. Missing optional fields are
+// not an endless retry; a temporary provider error is eligible again after its cooldown.
+export function bookReviewDue(m,withKey=false,now=Date.now()){
+ if(!m)return true;
+ if(m.manual)return false;
+ if(m.reviewVersion===2&&(!withKey||m.reviewWithKey))return !!(m.reviewRetryAt&&now>=m.reviewRetryAt);
+ const complete=m.description&&(m.cover||m.coverBlob)&&m.title&&m.author&&(m.publisher||m.year||m.genres?.length);
+ return !complete;
+}
+export function mergeAutomaticBook(existing,incoming){
+ const out={...existing};delete out.objectUrl;
+ for(const [key,value] of Object.entries(incoming||{})){
+  if(key==='objectUrl'||key==='manual'||key==='checkedAt')continue;
+  if((key==='cover'||key==='coverBlob')&&(out.cover||out.coverBlob))continue;
+  if((out[key]===undefined||out[key]===null||out[key]===''||key==='author'&&out[key]==='Autor por confirmar'||Array.isArray(out[key])&&!out[key].length)&&value!==undefined&&value!==null&&value!==''&&(!Array.isArray(value)||value.length))out[key]=value;
+ }
+ return out;
+}
 export function createBookClient(rawKey='',{fetcher=(...args)=>fetch(...args)}={}){
  const apiKey=validBooksKey(rawKey);
  async function request(url,signal,isGoogle=false){
@@ -44,12 +62,19 @@ export function createBookClient(rawKey='',{fetcher=(...args)=>fetch(...args)}={
   author=clean(author,120);
   const responses=await Promise.allSettled([google(query,author,signal),open(query,author,signal)]);
   if(signal?.aborted)return [];
-  let results=responses.flatMap(x=>x.status==='fulfilled'?x.value:[]);
-  if(!results.length)try{results=await google(query,author,signal,false);}catch{}
   const isbn=isbnOf(query);
-  if(isbn)results=results.filter(x=>x.isbn.includes(isbn));
-  if(!manual&&!isbn)results=results.map(x=>({...x,score:matchScore({title:query,author:author||'Autor por confirmar'},x)})).filter(x=>x.score>=0).sort((a,b)=>b.score-a.score||Number(b.language==='es')-Number(a.language==='es'));
-  else results.sort((a,b)=>Number(b.language==='es')-Number(a.language==='es')||Number(!!b.cover)-Number(!!a.cover));
+  const rank=(values)=>{
+   let results=values;
+   if(isbn)results=results.filter(x=>x.isbn.includes(isbn));
+   if(!manual&&!isbn)results=results.map(x=>({...x,score:matchScore({title:query,author:author||'Autor por confirmar'},x)})).filter(x=>x.score>=0).sort((a,b)=>b.score-a.score||Number(b.language==='es')-Number(a.language==='es')||Number(!!b.description)-Number(!!a.description)||Number(!!b.cover)-Number(!!a.cover));
+   else results.sort((a,b)=>Number(b.language==='es')-Number(a.language==='es')||Number(!!b.cover)-Number(!!a.cover));
+   return results;
+  };
+  let results=rank(responses.flatMap(x=>x.status==='fulfilled'?x.value:[]));
+  // Try unrestricted language when Spanish results do not match, not just when the API returns zero rows.
+  let fallbackOk=false;
+  if(!results.length&&!isbn&&responses[0].status==='fulfilled')try{results=rank(await google(query,author,signal,false));fallbackOk=true;}catch{}
+  if(!results.length&&!signal?.aborted&&(responses.every(x=>x.status==='rejected')||apiKey&&responses[0].status==='rejected'||!isbn&&responses[0].status==='fulfilled'&&!fallbackOk))throw Error('No se pudo completar la búsqueda bibliográfica.');
   return [...new Map(results.map(x=>[x.id,x])).values()].slice(0,24);
  }
  async function detail(candidate,signal){

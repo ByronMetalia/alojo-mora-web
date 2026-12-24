@@ -371,7 +371,7 @@ test('PWA CSP permits local blob audio and media sources without permitting exte
  const {readFile}=await import('node:fs/promises'),html=await readFile(new URL('./index.html',import.meta.url),'utf8');
  const policy=html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1];assert(policy);
  const directives=new Map(policy.split(';').map(d=>d.trim().split(/\s+/)).filter(([k])=>k).map(([k,...v])=>[k,v]));
- assert.deepEqual(directives.get('media-src'),["'self'",'blob:']);assert.deepEqual(directives.get('object-src'),["'none'"]);assert(!directives.get('script-src').includes('blob:'));
+ assert.deepEqual(directives.get('frame-src'),['https://accounts.google.com','https://www.youtube-nocookie.com']);assert.deepEqual(directives.get('media-src'),["'self'",'blob:']);assert.deepEqual(directives.get('object-src'),["'none'"]);assert(!directives.get('script-src').includes('blob:'));
 });
 
 test('WAV and mislabeled WAP are indexed and valid PCM WAVE is served as audio/wav',async()=>{
@@ -701,7 +701,7 @@ test('TMDB refuses malformed tokens and handles authentication and rate limits s
 });
 
 import {cinemaExtras} from './tmdb.js';
-import {createBookClient,validBooksKey,isbnOf} from './book-metadata.js';
+import {createBookClient,validBooksKey,isbnOf,bookReviewDue,mergeAutomaticBook} from './book-metadata.js';
 test('cinema extras use safe official logos, Spanish trailers, portraits and match exact season and episodes',async()=>{
  const data={id:123,vote_average:8.2,poster_path:'/poster.jpg',backdrop_path:'/backdrop.jpg',images:{posters:[{file_path:'/alternative.jpg',iso_639_1:'es'}],logos:[{file_path:'/english.png',iso_639_1:'en'},{file_path:'/spanish.svg',iso_639_1:'es'},{file_path:'https://evil.test/logo.svg',iso_639_1:'es'}]},videos:{results:[{site:'YouTube',key:'abcdefghijk',official:true,type:'Trailer',iso_639_1:'en'},{site:'YouTube',key:'ABCDEFGHIJK',official:true,type:'Trailer',iso_639_1:'es'},{site:'Other',key:'12345678901',official:true,type:'Trailer',iso_639_1:'es'}]},credits:{cast:[{name:'Actor',character:'Personaje',profile_path:'/cast.jpg'}]},recommendations:{results:[{id:321,title:'Otra película',poster_path:'/other.jpg',release_date:'2021-01-01'},{id:999,title:'No adulto',adult:true}]},belongs_to_collection:{id:22,name:'Saga'}};
  const extra=cinemaExtras(data,'movie');assert.equal(extra.logo,'https://image.tmdb.org/t/p/original/spanish.svg');assert.equal(extra.trailer.key,'ABCDEFGHIJK');assert.equal(extra.cast[0].photo,'https://image.tmdb.org/t/p/w185/cast.jpg');assert.equal(extra.related.length,1);assert.equal(extra.collectionName,'Saga');assert.equal(extra.rating,8.2);
@@ -713,4 +713,18 @@ test('book bibliography searches by correct ISBN, restricts key to Google Books 
  const seen=[];const client=createBookClient(key,{fetcher:async(raw,opts)=>{const u=new URL(raw);seen.push(u.hostname);if(u.hostname==='www.googleapis.com'){assert.equal(u.searchParams.get('key'),key);assert.equal(u.searchParams.get('q'),'isbn:'+isbn);assert.equal(opts.referrerPolicy,'strict-origin-when-cross-origin');return movieJSON({items:[{id:'BOOK_TEST',volumeInfo:{title:'Example book',authors:['Author'],description:'A book',industryIdentifiers:[{identifier:isbn}],imageLinks:{thumbnail:'http://books.google.com/books/content?id=BOOK_TEST'},publishedDate:'1999',publisher:'Example Press',language:'es',pageCount:100}}]});}
  assert.equal(u.hostname,'openlibrary.org');assert(!raw.includes(key));return movieJSON({docs:[]});}});
  const found=await client.search(isbn);assert.equal(found.length,1);assert.equal(found[0].publisher,'Example Press');assert.equal(found[0].pages,100);assert.equal(found[0].isbn[0],isbn);assert.equal(found[0].cover,'https://books.google.com/books/content?id=BOOK_TEST');assert(!JSON.stringify(found).includes(key));assert.deepEqual(seen.sort(),['openlibrary.org','www.googleapis.com']);assert.deepEqual(await client.search('https://drive.google.com/file/d/private'),[]);
+});
+
+test('bibliography reviews do not repeat finished or unmatched books; preserve existing cover and fields',()=>{
+ const now=2000000000;
+ assert.equal(bookReviewDue(undefined,true,now),true);
+ assert.equal(bookReviewDue({manual:true},true,now),false);
+ const checked={reviewVersion:2,reviewWithKey:true,reviewRetryAt:0};
+ assert.equal(bookReviewDue(checked,true,now),false);
+ assert.equal(bookReviewDue({...checked,reviewWithKey:false},true,now),true);
+ assert.equal(bookReviewDue({...checked,reviewRetryAt:now+1},true,now),false);
+ assert.equal(bookReviewDue({...checked,reviewRetryAt:now-1},true,now),true);
+ const initial={cover:'https://books.google.com/books/content?id=old',description:'Mi descripción',author:'Autor existente'};
+ const merged=mergeAutomaticBook(initial,{cover:'https://books.google.com/books/content?id=new',coverBlob:new Blob(),description:'Nueva descripción',author:'Autor nuevo',publisher:'Editorial',genres:['Historia']});
+ assert.equal(merged.cover,initial.cover);assert.equal(merged.coverBlob,undefined);assert.equal(merged.description,initial.description);assert.equal(merged.author,initial.author);assert.equal(merged.publisher,'Editorial');assert.deepEqual(merged.genres,['Historia']);
 });
