@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./book-metadata.js?v=20261224-local3'","'"+new URL('./book-metadata.js',import.meta.url).href+"'").replace("'./tmdb.js?v=20261224-cinema2'","'"+new URL('./tmdb.js',import.meta.url).href+"'").replace("'./movie-metadata.js?v=20261224-tmdb1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261224-recovery1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261224-tmdb1'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./master-catalog.js'","'"+new URL('./master-catalog.js',import.meta.url).href+"'").replace("'./master-cache.js'","'"+new URL('./master-cache.js',import.meta.url).href+"'").replace("'./master-drive.js'","'"+new URL('./master-drive.js',import.meta.url).href+"'").replace("'./book-metadata.js?v=20261224-local3'","'"+new URL('./book-metadata.js',import.meta.url).href+"'").replace("'./tmdb.js?v=20261224-cinema2'","'"+new URL('./tmdb.js',import.meta.url).href+"'").replace("'./movie-metadata.js?v=20261224-tmdb1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261224-master1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261224-recovery1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261224-master1'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261224-tmdb1'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -439,4 +439,47 @@ test('cinema detail loads logo, trailer, cast and alternative cover; books choos
   assert.equal(el('bookLookupPanel').hidden,true);assert.match(el('detailBody').innerHTML,/Edición española de prueba/);assert.match(el('detailBody').innerHTML,/Editorial de prueba/);assert.match(el('grid').innerHTML,/Edición española de prueba/);assert.equal(files[books][0].name,'Libro de prueba.pdf');
   assert(!JSON.stringify([...persisted]).includes(booksSecret));assert(!JSON.stringify([...persisted]).includes(secret));assert([...persisted].some(([k,v])=>k.includes('book:'+book)&&v?.manual));
  }finally{files[movie]=old;storage.clear();persisted.clear();}
+});
+
+test('verified reader sees published private film metadata, never re-queries providers and must reauthorize snapshot',async()=>{
+ storage.clear();persisted.clear();extra=false;
+ const old=files[movie],dir=dirs.find(x=>x.id===movie),id='SHARED_MOVIE_TEST_12345',manifest='SHARED_MASTER_TEST_12345',modifiedTime='2026-12-24T12:00:00.000Z';
+ const raw=JSON.stringify({version:1,section:'movies',folderId:movie,entries:[{fileId:id,modifiedTime,metadata:{id:'tmdb:42',tmdbId:'42',source:'tmdb',title:'Ficha compartida',poster:'https://image.tmdb.org/t/p/w500/owner.jpg',summary:'Sinopsis del propietario'},reviewStatus:'ready'}]});
+ files[movie]=[{id,name:'New Film.mp4',mimeType:'video/mp4',modifiedTime,size:'100'},{id:manifest,name:'alojo-catalogo-v1.json',mimeType:'application/json',size:String(new TextEncoder().encode(raw).length)}];
+ Object.assign(dir,{ownedByMe:false,capabilities:{canEdit:false}});
+ try{
+  await boot(movie);
+  const original=globalThis.fetch;let providers=0;
+  globalThis.fetch=async(p,opts)=>{const u=new URL(p);if(u.pathname.endsWith('/'+root))return new Response('{}',{status:403});if(u.pathname.endsWith('/'+manifest)&&u.searchParams.get('alt')==='media')return new Response(raw);if(u.hostname!=='www.googleapis.com'){providers++;return new Response('{}');}return original(p,opts);};
+  await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));sectionClick('movies');
+  assert.match(el('mediaGrid').innerHTML,/Ficha compartida/);assert.match(el('mediaGrid').innerHTML,/owner\.jpg/);
+  el('mediaGrid').onclick({target:{closest:s=>s==='[data-open]'?{dataset:{open:id}}:null}});assert.match(el('detailBody').innerHTML,/Sinopsis del propietario/);
+  assert.equal(providers,0);assert.equal(el('count-books').textContent,'0');
+  el('profileBtn').onclick();assert.equal(el('masterSettings').hidden,true);
+  const snapshot=persisted.get(storage.get(pointer)+'snapshot');assert.equal(snapshot.requiresReauth,true);assert(!JSON.stringify(snapshot).includes('Ficha compartida'));
+  await boot();await until(()=>!el('loginBtn').disabled);assert.equal(el('appShell').hidden,true);
+ }finally{files[movie]=old;delete dir.ownedByMe;delete dir.capabilities;storage.clear();persisted.clear();}
+});
+
+test('owner can export an existing book fiche without exporting preferences or requesting write access',async()=>{
+ storage.clear();persisted.clear();extra=false;
+ const old=files[books],dir=dirs.find(x=>x.id===books),id='BOOK_TEST_FILE_12345',modifiedTime='2026-12-24T10:00:00.000Z',oldAccount=account;
+ account='MASTER_OWNER_TEST';
+ files[books]=[{id,name:'Libro de prueba.pdf',mimeType:'application/pdf',size:'500',modifiedTime}];
+ Object.assign(dir,{ownedByMe:true,capabilities:{canEdit:true}});
+ const ns='user:'+account+':'+books+':';
+ persisted.set(ns+'book:'+id+':'+modifiedTime,{title:'Mi ficha guardada',author:'Autor de prueba',manual:true,cover:'https://covers.openlibrary.org/b/id/123-M.jpg',token:'DO_NOT_EXPORT'});
+ persisted.set(ns+'preferences',{[id]:{favorite:true}});
+ let archive=new Map(),saved;
+ const oldTimer=globalThis.setTimeout;
+ try{
+  await boot(books);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));
+  el('profileBtn').onclick();assert.equal(el('masterSettings').hidden,false);el('masterFolder').value='0';
+  window.JSZip=class{file(name,v){archive.set(name,v);}async generateAsync(){return new Blob(['fake zip']);}};
+  document.createElement=()=>({click(){saved=this.download;}});
+  globalThis.setTimeout=(fn,ms,...args)=>{const t=oldTimer(fn,ms,...args);if(ms===30000)t.unref?.();return t;};
+  await el('masterExport').onclick();assert.equal(saved,'alojo-catalogo-books.zip');
+  const raw=archive.get('alojo-catalogo-v1.json');assert(raw);const d=JSON.parse(raw);assert.equal(d.section,'books');assert.equal(d.folderId,books);assert.equal(d.entries[0].metadata.title,'Mi ficha guardada');assert(!raw.includes('favorite'));assert(!raw.includes('DO_NOT_EXPORT'));
+  assert.match(el('masterStatus').textContent,/1 fichas exportadas/);assert(!network.some(x=>x.includes('upload')));
+ }finally{globalThis.setTimeout=oldTimer;files[books]=old;delete dir.ownedByMe;delete dir.capabilities;account=oldAccount;storage.clear();persisted.clear();}
 });
