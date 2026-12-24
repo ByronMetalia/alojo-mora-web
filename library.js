@@ -63,6 +63,19 @@ export function movieFolderGroups(items){
  }
  return [...groups.values()].sort((a,b)=>a.path.localeCompare(b.path,'es',{numeric:true}));
 }
+// Expose only the current folder level; a leaf keeps its siblings accessible.
+export function movieFolderNavigation(items,path=''){
+ const groups=movieFolderGroups(items),byPath=new Map(groups.map(g=>[g.path,g]));
+ const parentOf=value=>value.split(' / ').slice(0,-1).join(' / ');
+ const childrenOf=value=>groups.filter(g=>parentOf(g.path)===value);
+ let selectedPath=String(path||'');
+ while(selectedPath&&!byPath.has(selectedPath))selectedPath=parentOf(selectedPath);
+ const selected=byPath.get(selectedPath)||null,root=selected?byPath.get(selected.path.split(' / ')[0]):null;
+ let branch=selected;
+ if(branch?.depth>0&&!childrenOf(branch.path).length)branch=byPath.get(parentOf(branch.path));
+ const children=branch?childrenOf(branch.path):[],back=branch?.depth>0?byPath.get(parentOf(branch.path)):null;
+ return {selected,root,roots:childrenOf(''),branch,children,back};
+}
 async function listChildren(id,request){let out=[],pageToken;do{const r=await request('files',{q:"'"+id+"' in parents and trashed = false",fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,description,thumbnailLink,videoMediaMetadata(durationMillis))',pageSize:'1000',supportsAllDrives:'true',includeItemsFromAllDrives:'true',...(pageToken?{pageToken}:{})});out.push(...(r.files||[]).filter(f=>validId(f.id)));pageToken=r.nextPageToken;}while(pageToken);return out;}
 function musicCoverFile(f){
  const mime=String(f.mimeType||'');if(!/^image\/(jpeg|png|webp|gif)$/i.test(mime)||Number(f.size)>8*1024*1024)return null;

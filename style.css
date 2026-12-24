@@ -430,3 +430,11 @@ img,svg{-webkit-user-drag:none}
  .feature-movie .feature-copy{padding-top:clamp(270px,78vw,390px)}
  .movie-details{padding-inline:18px}
 }
+
+/* Collection filters unfold a single branch without crowding the mobile toolbar. */
+.media-toolbar{flex-wrap:wrap}
+.media-toolbar #mediaSortLabel{flex:0 0 140px;max-width:42%}
+.media-toolbar #mediaSubgroupLabel{flex:1 1 180px}
+@media(max-width:600px){
+ .media-toolbar #mediaSubgroupLabel{order:3;flex:1 0 100%;max-width:100%}
+}

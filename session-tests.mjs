@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./movie-metadata.js?v=20261223-posters2'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders1'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./movie-metadata.js?v=20261223-posters2'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -291,19 +291,36 @@ test('private poster file supplies correct independent film art immediately and 
  }finally{files[movie]=oldMovies;}
 });
 
-test('movie section filters nested sagas from dropdown and contextual navigation',async()=>{
+test('movie folders unfold only the selected collection and current level in dropdown and sidebar',async()=>{
  storage.clear();persisted.clear();
- const previous=files[movie],collection='COLLECTION_TEST_1234',saga='NESTED_SAGA_TEST_1234',a='NESTED_FILM_TEST_A1234',b='NESTED_FILM_TEST_B1234',c='NESTED_FILM_TEST_C1234';
- const f1=folder(collection,'Colección de prueba',[movie]),f2=folder(saga,'Saga de prueba',[collection]);dirs.push(f1,f2);
- files[movie]=[f1];files[collection]=[f2,{id:c,name:'Otra película (2021).mp4',mimeType:'video/mp4'}];files[saga]=[{id:a,name:'Primera película (2011).mp4',mimeType:'video/mp4'},{id:b,name:'Segunda película (2012).mp4',mimeType:'video/mp4'}];
+ const previous=files[movie],collection='COLLECTION_TEST_1234',saga='NESTED_SAGA_TEST_1234',trilogy='TRILOGY_TEST_12345',other='COLLECTION_OTHER_1234',otherSaga='OTHER_SAGA_TEST_1234',a='NESTED_FILM_TEST_A1234',b='NESTED_FILM_TEST_B1234',c='NESTED_FILM_TEST_C1234',d='OTHER_FILM_TEST_D1234',e='LOOSE_FILM_TEST_E1234';
+ const f1=folder(collection,'Colección de prueba',[movie]),f2=folder(saga,'Saga de prueba',[collection]),f3=folder(trilogy,'Trilogía de prueba',[saga]),f4=folder(other,'Otra colección',[movie]),f5=folder(otherSaga,'Otra saga',[other]);dirs.push(f1,f2,f3,f4,f5);
+ files[movie]=[f1,f4,{id:e,name:'Película suelta (2020).mp4',mimeType:'video/mp4'}];files[collection]=[f2,{id:c,name:'Otra película (2021).mp4',mimeType:'video/mp4'}];files[saga]=[f3,{id:b,name:'Segunda película (2012).mp4',mimeType:'video/mp4'}];files[trilogy]=[{id:a,name:'Primera película (2011).mp4',mimeType:'video/mp4'}];files[other]=[f5];files[otherSaga]=[{id:d,name:'Película de otra colección (2022).mp4',mimeType:'video/mp4'}];
  try{
   await boot(books,true);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));sectionClick('movies');
-  assert.equal(el('count-movies').textContent,'3');
-  assert.match(el('mediaGroup').innerHTML,/Colección de prueba \/ Saga de prueba \(2\)/);
-  assert.match(el('contextNavigation').innerHTML,/Saga de prueba/);
-  contextClick('group','Colección de prueba / Saga de prueba');
-  assert.match(el('mediaGrid').innerHTML,new RegExp(a));assert.match(el('mediaGrid').innerHTML,new RegExp(b));assert.doesNotMatch(el('mediaGrid').innerHTML,new RegExp(c));
+  assert.equal(el('count-movies').textContent,'5');
+  assert.match(el('mediaGroup').innerHTML,/Colección de prueba \(3\)/);assert.match(el('mediaGroup').innerHTML,/Otra colección/);assert.match(el('mediaGroup').innerHTML,/Sin carpeta/);
+  assert.doesNotMatch(el('mediaGroup').innerHTML,/Saga de prueba|Otra saga|Trilogía/);
+  assert.doesNotMatch(el('contextNavigation').innerHTML,/Saga de prueba|Otra saga|Trilogía/);
+  assert.equal(el('mediaSubgroupLabel').hidden,true);
   el('mediaGroup').onchange({target:{value:'Colección de prueba'}});
-  assert.match(el('mediaGrid').innerHTML,new RegExp(c));assert.match(el('mediaResult').textContent,/3 películas/);
- }finally{files[movie]=previous;delete files[collection];delete files[saga];dirs.splice(dirs.indexOf(f1),1);dirs.splice(dirs.indexOf(f2),1);}
+  assert.equal(el('mediaSubgroupLabel').hidden,false);assert.match(el('mediaSubgroup').innerHTML,/Saga de prueba \(2\)/);
+  assert.doesNotMatch(el('mediaSubgroup').innerHTML,/Otra saga|Trilogía/);
+  assert.match(el('contextNavigation').innerHTML,/Saga de prueba/);assert.doesNotMatch(el('contextNavigation').innerHTML,/Otra saga|Trilogía/);
+  assert.match(el('mediaGrid').innerHTML,new RegExp(c));assert.doesNotMatch(el('mediaGrid').innerHTML,new RegExp(d));
+  contextClick('group','Colección de prueba / Saga de prueba');
+  assert.equal(el('mediaGroup').value,'Colección de prueba');
+  assert.match(el('mediaSubgroup').innerHTML,/Trilogía de prueba/);
+  assert.match(el('mediaGrid').innerHTML,new RegExp(a));assert.match(el('mediaGrid').innerHTML,new RegExp(b));assert.doesNotMatch(el('mediaGrid').innerHTML,new RegExp(c));
+  el('mediaSubgroup').onchange({target:{value:'Colección de prueba / Saga de prueba / Trilogía de prueba'}});
+  assert.match(el('mediaGrid').innerHTML,new RegExp(a));assert.doesNotMatch(el('mediaGrid').innerHTML,new RegExp(b));
+  el('mediaSubgroup').onchange({target:{value:'Colección de prueba'}});
+  assert.match(el('mediaResult').textContent,/3 películas/);
+  el('mediaGroup').onchange({target:{value:'Otra colección'}});
+  assert.equal(el('mediaSubgroup').value,'Otra colección');assert.match(el('mediaSubgroup').innerHTML,/Otra saga/);assert.doesNotMatch(el('mediaSubgroup').innerHTML,/Saga de prueba/);
+  assert.match(el('mediaGrid').innerHTML,new RegExp(d));assert.doesNotMatch(el('mediaGrid').innerHTML,new RegExp(a));
+  el('mediaGroup').onchange({target:{value:'Sin carpeta'}});
+  assert.equal(el('mediaSubgroupLabel').hidden,true);assert.match(el('mediaGrid').innerHTML,new RegExp(e));
+  el('mediaGroup').onchange({target:{value:''}});assert.equal(el('mediaSubgroupLabel').hidden,true);assert.match(el('mediaResult').textContent,/5 películas/);
+ }finally{files[movie]=previous;for(const id of [collection,saga,trilogy,other,otherSaga])delete files[id];for(const f of [f1,f2,f3,f4,f5])dirs.splice(dirs.indexOf(f),1);}
 });

@@ -543,3 +543,16 @@ test('movie collections include descendants and preserve distinct subfolder filt
  assert.equal(items.filter(x=>movieInFolder(x,'Sin carpeta')).length,1);
  assert.equal(items.filter(x=>movieInFolder(x,'')).length,items.length);
 });
+
+import {movieFolderNavigation} from './library.js';
+test('collection cascade shows one branch, supports leaf siblings, parent and stale path recovery',()=>{
+ const items=[{folder:'Saga A / Parte 1 / Trilogía / I'},{folder:'Saga A / Parte 1 / Trilogía / II'},{folder:'Saga A / Parte 1'},{folder:'Saga A / Parte 2'},{folder:'Saga B / Parte 1'},{folder:'',group:'Sin carpeta'}];
+ const labels=entries=>entries.map(g=>g.label);
+ let nav=movieFolderNavigation(items);
+ assert.deepEqual(labels(nav.roots),['Saga A','Saga B','Sin carpeta']);assert.equal(nav.selected,null);assert.deepEqual(nav.children,[]);
+ nav=movieFolderNavigation(items,'Saga A');assert.equal(nav.root.label,'Saga A');assert.deepEqual(labels(nav.children),['Parte 1','Parte 2']);assert.equal(nav.back,null);
+ nav=movieFolderNavigation(items,'Saga A / Parte 1 / Trilogía / I');assert.equal(nav.selected.label,'I');assert.equal(nav.branch.label,'Trilogía');assert.deepEqual(labels(nav.children),['I','II']);assert.equal(nav.back.path,'Saga A / Parte 1');
+ nav=movieFolderNavigation(items,'Saga A / Parte 1 / Eliminada');assert.equal(nav.selected.path,'Saga A / Parte 1');assert.deepEqual(labels(nav.children),['Trilogía']);
+ nav=movieFolderNavigation(items,'Sin carpeta');assert.equal(nav.root.label,'Sin carpeta');assert.deepEqual(nav.children,[]);
+ nav=movieFolderNavigation(items,'Eliminada / Nada');assert.equal(nav.selected,null);assert.deepEqual(nav.children,[]);
+});
