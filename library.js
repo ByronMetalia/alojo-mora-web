@@ -82,12 +82,13 @@ function musicCoverFile(f){
  const name=String(f.name||'');return {id:f.id,name,mimeType:mime,size:Number(f.size)||0,modifiedTime:f.modifiedTime||''};
 }
 function rankMusicCover(f){const n=norm(f.name.replace(/\.[^.]+$/,''));return /^(portada|cover|front|folder|album|artwork|caratula)( |$)/.test(n)?0:/back|trasera|contraportada/.test(n)?2:1;}
-export async function scanFolder(root,request,onProgress=()=>{},kind='books'){
- if(!validId(root))throw Error('Carpeta inválida.');const base=await request('files/'+root,{fields:'id,mimeType'});if(base.mimeType!==FOLDER_MIME)throw Error('El enlace no corresponde a una carpeta de Drive.');
+export async function scanFolder(root,request,onProgress=()=>{},kind='books',onRoot=()=>{}){
+ if(!validId(root))throw Error('Carpeta inválida.');const base=await request('files/'+root,{fields:'id,mimeType,ownedByMe,capabilities(canEdit)'});if(base.mimeType!==FOLDER_MIME)throw Error('El enlace no corresponde a una carpeta de Drive.');
  let queue=[{id:root,path:[],ids:[]}],seen=new Set(),files=new Map(),covers=new Map(),count=0;
  async function browse(node){
   if(seen.has(node.id))return;seen.add(node.id);
   const children=await listChildren(node.id,request);
+  if(node.id===root)onRoot(base,children);
   let movieRows=[];
   if(kind==='movies'){
    const manifests=children.filter(f=>f.name==='alojo-peliculas.json'&&f.mimeType!==FOLDER_MIME&&Number(f.size)>0&&Number(f.size)<=262144);
@@ -95,7 +96,7 @@ export async function scanFolder(root,request,onProgress=()=>{},kind='books'){
   }
   if(kind==='music'){const images=children.map(musicCoverFile).filter(Boolean).sort((a,b)=>rankMusicCover(a)-rankMusicCover(b)||a.name.localeCompare(b.name,'es'));if(images.length)covers.set(node.id,images[0]);}
   for(const f of children){
-   if(f.mimeType===FOLDER_MIME)queue.push({id:f.id,path:[...node.path,f.name],ids:[...node.ids,f.id]});
+   if(f.mimeType===FOLDER_MIME){if(node.id===root&&f.name==='alojo-portadas')continue;queue.push({id:f.id,path:[...node.path,f.name],ids:[...node.ids,f.id]});}
    else if(mediaFormat(f,kind)){
     const item=kind==='books'?classify(f,node.path):classifyMedia(f,node.path,kind);
     if(kind==='movies'){const matches=movieRows.filter(r=>validId(r.fileId)?r.fileId===f.id:r.file===f.name);if(matches.length===1)item.movieOverride=matches[0];}
@@ -123,9 +124,9 @@ export async function scanCollection(root,request,onProgress=()=>{}){
  const resolved=await resolveCollection(root,request), sections={books:[],movies:[],series:[],music:[]},folders={books:[],movies:[],series:[],music:[]};
  if(resolved.isMedia){for(const f of await listChildren(resolved.id,request)){const k=sectionFor(f.name);if(k&&f.mimeType===FOLDER_MIME)folders[k].push(f.id);}}
  else folders[resolved.kind].push(resolved.id);
- let scanned=0,total=0;
- for(const k of Object.keys(SECTIONS)){const unique=new Map();for(const id of folders[k]){let seenCount=0,seenFiles=0;const list=await scanFolder(id,request,(count,files)=>{scanned+=count-seenCount;total+=files-seenFiles;seenCount=count;seenFiles=files;onProgress(scanned,total);},k);for(const f of list)unique.set(f.id,f);}sections[k]=[...unique.values()];}
- return {...resolved,sections,folders};
+ let scanned=0,total=0;const folderScans=[];
+ for(const k of Object.keys(SECTIONS)){const unique=new Map();for(const id of folders[k]){let seenCount=0,seenFiles=0;let info,children;const list=await scanFolder(id,request,(count,files)=>{scanned+=count-seenCount;total+=files-seenFiles;seenCount=count;seenFiles=files;onProgress(scanned,total);},k,(base,rows)=>{info=base;children=rows;});folderScans.push({section:k,folderId:id,items:list,info,children});for(const f of list)unique.set(f.id,f);}sections[k]=[...unique.values()];}
+ return {...resolved,sections,folders,folderScans};
 }
 
 // Preserve episode numbers in filenames, even when some episodes are missing.
