@@ -1,7 +1,7 @@
 import {GOOGLE_CLIENT_ID} from './config.js';
 import {createMusicUI} from './music-ui.js?v=20261223-stream1';
 import {scope,norm,esc,validId,folderId,scanCollection,SECTIONS,previewCount,matchScore,safeCover,similarity,episodeInfo,groupEpisodes,compareEpisodes,movieFolderNavigation,movieInFolder} from './library.js?v=20261223-folders2';
-import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect,normalizeAudioDelay} from './video-player.js?v=20261222-native1';
+import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect,normalizeAudioDelay} from './video-player.js?v=20261224-recovery1';
 import {movieIdentity,fetchMovieMetadata,safeMovieImage,safeMovieLink,localMovieMetadata,searchMovieCandidates,selectMovieCandidate,tmdbMovieId,needsMovieSpanish,localizeMovieMetadata} from './movie-metadata.js?v=20261224-tmdb1';
 import {createTmdbClient,validTmdbToken,isTmdbMovie,tmdbTvId} from './tmdb.js?v=20261224-cinema2';
 import {createBookClient,validBooksKey,isbnOf,bookReviewDue,mergeAutomaticBook} from './book-metadata.js?v=20261224-local3';
@@ -1011,7 +1011,7 @@ function brightnessPointerEnd(e){
  if(g.drag||g.ignore){suppressStageClickUntil=Date.now()+400;if(g.drag)writeLocal(VIDEO_BRIGHTNESS_KEY,String(videoBrightness));e.preventDefault?.();}
 }
 function setVideoAspect(value){videoAspect=normalizeAspect(value);$('videoStage').dataset.fit=videoAspect;$('videoAspectSelect').value=videoAspect;}
-function showVideoQuality({mode,original,current}){$('videoQualitySelect').value=mode;$('videoResolutionInfo').textContent='Archivo original: '+original.width+' × '+original.height+' px\nImagen mostrada: '+current.width+' × '+current.height+' px'+(original.width===current.width&&original.height===current.height?' · máxima disponible':'');}
+function showVideoQuality({mode,original,current}){$('videoQualitySelect').value=mode;$('videoResolutionInfo').textContent='Archivo original: '+original.width+' × '+original.height+' px\nImagen mostrada: '+current.width+' × '+current.height+' px'+(original.width===current.width&&original.height===current.height?' · máxima disponible':'')+' · El archivo descargado mantiene su resolución original.';}
 function hideVideoChrome(){if(!videoPlaying||videoLoading||!$('videoEpisodesPanel').hidden||!$('videoSettingsPanel').hidden||videoScrubbing)return;$('videoChrome').classList.add('cinema-controls-hidden');$('videoChrome').inert=true;}
 function showVideoChrome(){clearTimeout(videoChromeTimer);if(!$('videoIntro').hidden){$('videoChrome').inert=true;return;}$('videoChrome').classList.remove('cinema-controls-hidden');$('videoChrome').inert=false;if(videoPlaying&&!videoLoading&&$('videoEpisodesPanel').hidden&&$('videoSettingsPanel').hidden)videoChromeTimer=setTimeout(hideVideoChrome,3000);}
 function showVideoStatus(message){$('videoStatus').textContent=message;if(videoLoading)$('videoLoadingText').textContent=message;}
@@ -1059,7 +1059,7 @@ function showVideoUpdate(data){
   'Atraso de imagen medido: '+d.lagMs+' ms',d.mode==='native'?'Búfer de reproducción: '+d.renderedAheadMs+' ms':'Latencia de salida: '+d.latencyMs+' ms · audio en cola: '+d.renderedAheadMs+' ms','Fotogramas omitidos: '+d.droppedFrames,'Recuperaciones: '+d.recoveries,'Ajuste de audio: '+(d.mode==='native'?'motor nativo':videoAudioDelay+' ms')
  ].join('\n');}
  const loading=data.loading||(!videoEngine&&!data.playing),changed=videoPlaying!==data.playing||videoLoading!==loading;videoPlaying=data.playing;setVideoLoading(loading);
- $('videoPlay').textContent=data.playing?'❚❚':'▶';$('videoPlay').setAttribute('aria-label',data.playing?'Pausar':'Reproducir');$('videoSeek').max=data.duration||1;if(!videoScrubbing)$('videoSeek').value=data.position;$('videoTime').textContent=fileDuration(data.position*1000||1)+' / '+fileDuration(data.duration*1000||1);
+ $('videoPlay').textContent=data.loading?'×':data.playing?'❚❚':'▶';$('videoPlay').setAttribute('aria-label',data.loading?'Cancelar carga':data.playing?'Pausar':'Reproducir');$('videoSeek').max=data.duration||1;if(!videoScrubbing)$('videoSeek').value=data.position;$('videoTime').textContent=fileDuration(data.position*1000||1)+' / '+fileDuration(data.duration*1000||1);
  updateNextEpisodePrompt(data);if(changed)showVideoChrome();if(data.playing)captureEpisodeFrame();saveVideoProgress();
 }
 // The connection dialog lives above movie details, and has its own history entry.
