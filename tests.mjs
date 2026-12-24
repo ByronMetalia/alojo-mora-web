@@ -532,3 +532,14 @@ test('private movie records attach only to local matching videos, never become c
  const list=await scanFolder(exampleMovie,async(path,p)=>{calls.push([path,p]);if(path==='files/'+exampleMovie)return {mimeType:FOLDER_MIME};if(path==='files/'+manifestId)return {version:1,entries:[record,{...record,fileId:'UNRELATED_TEST_FILE_ID'}]};return {files:[{id:filmId,name:'Rename.mkv',mimeType:'video/mp4'},{id:other,name:'Other.mp4',mimeType:'video/mp4'},{id:manifestId,name:'alojo-peliculas.json',mimeType:'application/json',size:'500'}]};},()=>{},'movies');
  assert.equal(list.length,2);const m=localMovieMetadata(list.find(i=>i.id===filmId).movieOverride);assert.equal(m.title,record.title);assert.deepEqual(m.posterAlternates,['https://pics.filmaffinity.com/valid.jpg']);assert.equal(list.find(i=>i.id===other).movieOverride,undefined);assert.equal(calls.find(([p])=>p==='files/'+manifestId)[1].alt,'media');assert.equal(localMovieMetadata({...record,poster:'https://evil.test/a'}),null);
 });
+
+import {movieFolderGroups,movieInFolder} from './library.js';
+test('movie collections include descendants and preserve distinct subfolder filters',()=>{
+ const items=[{folder:'Colección / 2. Saga / Secuelas'},{folder:'Colección / 2. Saga / Secuelas'},{folder:'Colección / 2. Saga'},{folder:'Colección / 10. Otra'},{folder:'Colección extra / 2. Saga'},{folder:'',group:'Sin carpeta'}];
+ const groups=movieFolderGroups(items);
+ assert.deepEqual(groups.filter(g=>g.path==='Colección'||g.path.startsWith('Colección /')).map(g=>[g.path,g.count]),[['Colección',4],['Colección / 2. Saga',3],['Colección / 2. Saga / Secuelas',2],['Colección / 10. Otra',1]]);
+ assert.equal(items.filter(x=>movieInFolder(x,'Colección')).length,4);
+ assert.equal(items.filter(x=>movieInFolder(x,'Colección / 2. Saga / Secuelas')).length,2);
+ assert.equal(items.filter(x=>movieInFolder(x,'Sin carpeta')).length,1);
+ assert.equal(items.filter(x=>movieInFolder(x,'')).length,items.length);
+});

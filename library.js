@@ -45,6 +45,24 @@ export function mediaFormat(f,kind){const name=String(f.name||''),mime=String(f.
 }
 export function safeDriveThumbnail(raw){try{const u=new URL(raw);return u.protocol==='https:'&&(/^lh[0-9]+\.googleusercontent\.com$/.test(u.hostname)||u.hostname==='drive.google.com')?u.href:''}catch{return ''}}
 export function classifyMedia(f,path,kind){return {id:f.id,kind,title:String(f.name||'').replace(/\.[a-z0-9]{2,5}$/i,'').replace(/_/g,' ').trim(),fileName:f.name,format:mediaFormat(f,kind),folder:path.join(' / '),group:path[0]||'Sin carpeta',size:Number(f.size)||0,modifiedTime:f.modifiedTime||'',description:String(f.description||'').slice(0,1800),durationMs:Number(f.videoMediaMetadata?.durationMillis)||0,thumbnail:safeDriveThumbnail(f.thumbnailLink)};}
+// A collection's count includes every descendant folder, not just its direct movies.
+export function movieInFolder(item,path){
+ if(!path)return true;
+ const folder=String(item.folder||item.group||'Sin carpeta');
+ return folder===path||folder.startsWith(path+' / ');
+}
+export function movieFolderGroups(items){
+ const groups=new Map();
+ for(const item of items){
+  const parts=String(item.folder||item.group||'Sin carpeta').split(' / ');
+  for(let i=1;i<=parts.length;i++){
+   const path=parts.slice(0,i).join(' / '),previous=groups.get(path);
+   if(previous)previous.count++;
+   else groups.set(path,{path,label:parts[i-1],depth:i-1,count:1});
+  }
+ }
+ return [...groups.values()].sort((a,b)=>a.path.localeCompare(b.path,'es',{numeric:true}));
+}
 async function listChildren(id,request){let out=[],pageToken;do{const r=await request('files',{q:"'"+id+"' in parents and trashed = false",fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,description,thumbnailLink,videoMediaMetadata(durationMillis))',pageSize:'1000',supportsAllDrives:'true',includeItemsFromAllDrives:'true',...(pageToken?{pageToken}:{})});out.push(...(r.files||[]).filter(f=>validId(f.id)));pageToken=r.nextPageToken;}while(pageToken);return out;}
 function musicCoverFile(f){
  const mime=String(f.mimeType||'');if(!/^image\/(jpeg|png|webp|gif)$/i.test(mime)||Number(f.size)>8*1024*1024)return null;

@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./movie-metadata.js?v=20261223-posters2'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-posters2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./movie-metadata.js?v=20261223-posters2'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders1'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -289,4 +289,21 @@ test('private poster file supplies correct independent film art immediately and 
   el('mediaGrid').onclick({target:{closest:s=>s==='[data-open]'?{dataset:{open:id}}:null}});assert.match(el('detailBody').innerHTML,/Private synopsis/);assert.match(el('detailBody').innerHTML,/Reproducir/);assert.match(el('detailBody').innerHTML,/Ficha privada de Drive/);
   await boot();await until(()=>el('login').hidden);sectionClick('movies');assert.match(el('mediaGrid').innerHTML,/sample\.jpg/);
  }finally{files[movie]=oldMovies;}
+});
+
+test('movie section filters nested sagas from dropdown and contextual navigation',async()=>{
+ storage.clear();persisted.clear();
+ const previous=files[movie],collection='COLLECTION_TEST_1234',saga='NESTED_SAGA_TEST_1234',a='NESTED_FILM_TEST_A1234',b='NESTED_FILM_TEST_B1234',c='NESTED_FILM_TEST_C1234';
+ const f1=folder(collection,'Colección de prueba',[movie]),f2=folder(saga,'Saga de prueba',[collection]);dirs.push(f1,f2);
+ files[movie]=[f1];files[collection]=[f2,{id:c,name:'Otra película (2021).mp4',mimeType:'video/mp4'}];files[saga]=[{id:a,name:'Primera película (2011).mp4',mimeType:'video/mp4'},{id:b,name:'Segunda película (2012).mp4',mimeType:'video/mp4'}];
+ try{
+  await boot(books,true);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));sectionClick('movies');
+  assert.equal(el('count-movies').textContent,'3');
+  assert.match(el('mediaGroup').innerHTML,/Colección de prueba \/ Saga de prueba \(2\)/);
+  assert.match(el('contextNavigation').innerHTML,/Saga de prueba/);
+  contextClick('group','Colección de prueba / Saga de prueba');
+  assert.match(el('mediaGrid').innerHTML,new RegExp(a));assert.match(el('mediaGrid').innerHTML,new RegExp(b));assert.doesNotMatch(el('mediaGrid').innerHTML,new RegExp(c));
+  el('mediaGroup').onchange({target:{value:'Colección de prueba'}});
+  assert.match(el('mediaGrid').innerHTML,new RegExp(c));assert.match(el('mediaResult').textContent,/3 películas/);
+ }finally{files[movie]=previous;delete files[collection];delete files[saga];dirs.splice(dirs.indexOf(f1),1);dirs.splice(dirs.indexOf(f2),1);}
 });
