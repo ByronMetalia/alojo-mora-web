@@ -7,8 +7,8 @@ export function seriesIdentity(raw){
  return {name:(match?value.slice(0,match.index):value).trim(),year:match?Number(match[1]):null};
 }
 const plain=s=>String(s||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&#39;|&apos;/gi,"'").replace(/&quot;/gi,'"').replace(/\s+/g,' ').trim();
-export function safeSeriesImage(raw){try{const u=new URL(raw);return u.protocol==='https:'&&['static.tvmaze.com','images.tvmaze.com'].includes(u.hostname)?u.href:'';}catch{return '';}}
-export function safeSeriesLink(raw){try{const u=new URL(raw);return u.protocol==='https:'&&['www.tvmaze.com','tvmaze.com'].includes(u.hostname)&&/^\/shows\/\d+(?:\/|$)/.test(u.pathname)?u.href:'';}catch{return '';}}
+export function safeSeriesImage(raw){try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&['static.tvmaze.com','images.tvmaze.com','image.tmdb.org'].includes(u.hostname)?u.href:'';}catch{return '';}}
+export function safeSeriesLink(raw){try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&((['www.tvmaze.com','tvmaze.com'].includes(u.hostname)&&/^\/shows\/\d+(?:\/|$)/.test(u.pathname))||(['www.themoviedb.org','themoviedb.org'].includes(u.hostname)&&/^\/tv\/[1-9]\d{0,8}\/?$/.test(u.pathname)))?u.href:'';}catch{return '';}}
 function dateYear(show){return Number(String(show?.premiered||'').slice(0,4))||null;}
 function correctYear(show,year){return !year||dateYear(show)===year;}
 export function exactShowMatches(candidates,name,year){const target=norm(name);return candidates.map(c=>c.show||c).filter(s=>norm(s.name)===target&&correctYear(s,year));}
@@ -59,5 +59,5 @@ export async function fetchSeriesMetadata(raw,{override='',fetcher=fetch,signal}
  if(!match||!Number.isSafeInteger(match.show.id))return null;
  const show=match.show,link=safeSeriesLink(show.url)||'https://www.tvmaze.com/shows/'+show.id;
  let backdrop='';try{const images=await readJson(TV+'/shows/'+show.id+'/images',options);if(Array.isArray(images)){const background=images.filter(x=>x.type==='background').sort((a,b)=>Number(!!b.main)-Number(!!a.main))[0];backdrop=safeSeriesImage(background?.resolutions?.original?.url);}}catch{}
- return {id:show.id,originalTitle:plain(show.name),year:dateYear(show),poster:safeSeriesImage(show.image?.medium)||safeSeriesImage(show.image?.original),posterLarge:safeSeriesImage(show.image?.original)||safeSeriesImage(show.image?.medium),backdrop,summary:match.summary||plain(show.summary).slice(0,420),summaryLanguage:match.summary?'es':'en',wiki:match.wiki||'',link,genres:(show.genres||[]).map(plain).slice(0,3)};
+ return {id:show.id,imdbId:/^tt\d{5,12}$/.test(show.externals?.imdb||'')?show.externals.imdb:'',originalTitle:plain(show.name),year:dateYear(show),poster:safeSeriesImage(show.image?.medium)||safeSeriesImage(show.image?.original),posterLarge:safeSeriesImage(show.image?.original)||safeSeriesImage(show.image?.medium),backdrop,summary:match.summary||plain(show.summary).slice(0,420),summaryLanguage:match.summary?'es':'en',wiki:match.wiki||'',link,genres:(show.genres||[]).map(plain).slice(0,3)};
 }

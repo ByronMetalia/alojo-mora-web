@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./movie-metadata.js?v=20261224-ova1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./tmdb.js?v=20261224-tmdb1'","'"+new URL('./tmdb.js',import.meta.url).href+"'").replace("'./movie-metadata.js?v=20261224-tmdb1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261224-tmdb1'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -376,4 +376,28 @@ test('saved manual movie fiche gets Spanish text in background without replacing
   await until(()=>persisted.get(key)?.summaryLanguage==='es');assert.equal(persisted.get(key).manual,true);assert.equal(persisted.get(key).id,imdb);assert.equal(persisted.get(key).poster,poster);
   el('mediaGrid').onclick({target:{closest:s=>s==='[data-open]'?{dataset:{open:id}}:null}});assert.match(el('detailBody').innerHTML,/Descripción española/);
  }finally{files[movie]=old;}
+});
+
+test('TMDB connection stays out of saved catalog and manual direct-link search persists official fiche without rebuilding filters',async()=>{
+ storage.clear();persisted.clear();extra=false;
+ const old=files[movie],id='TMDB_TEST_MOVIE_12345',secret='mockHeader.mockPayloadForTestingNoRealCredential.mockSignature',tokenKey='alojo-mora:tmdb-personal-token:v1';
+ files[movie]=[{id,name:'Example Film (2024).mp4',mimeType:'video/mp4'}];
+ try{
+  await boot(books);const original=globalThis.fetch;
+  const body={id:652754,title:'Película de ejemplo',original_title:'Example Film',release_date:'2024-01-01',poster_path:'/official.jpg',overview:'Sinopsis de prueba',original_language:'es'};
+  globalThis.fetch=async(raw,opts)=>{const u=new URL(raw);if(u.hostname!=='api.themoviedb.org')return original(raw,opts);assert.equal(opts.headers.Authorization,'Bearer '+secret);assert(!raw.includes(secret));return new Response(JSON.stringify(u.pathname.endsWith('/configuration')?{images:{secure_base_url:'https://image.tmdb.org/t/p/'}}:u.pathname.endsWith('/search/movie')?{results:[]}:body));};
+  await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));el('profileBtn').onclick();
+  el('tmdbToken').value=secret;el('tmdbRemember').checked=false;await el('tmdbConnect').onclick();
+  assert.match(el('tmdbStatus').textContent,/TMDB conectado/);assert.equal(el('tmdbToken').value,'');assert(!storage.has(tokenKey));assert(!JSON.stringify([...storage,...persisted]).includes(secret));
+  el('tmdbToken').value=secret;el('tmdbRemember').checked=true;await el('tmdbConnect').onclick();assert.equal(storage.get(tokenKey),secret);assert(!JSON.stringify([...persisted]).includes(secret));history.back();
+  sectionClick('movies');let updates=0,markup=el('mediaGroup').innerHTML;
+  Object.defineProperty(el('mediaGroup'),'innerHTML',{get:()=>markup,set(v){updates++;markup=v;},configurable:true});
+  el('mediaGrid').onclick({target:{closest:sel=>sel==='[data-open]'?{dataset:{open:id}}:null}});
+  el('movieLookupInput').value='https://www.themoviedb.org/movie/652754-z';el('movieLookupInput').oninput();await el('movieLookupForm').onsubmit({preventDefault(){}});
+  assert.match(el('movieLookupResults').innerHTML,/tmdb:652754/);assert.match(el('movieLookupResults').innerHTML,/official.jpg/);
+  await el('movieLookupResults').onclick({target:{closest:sel=>sel==='[data-movie-candidate]'?{dataset:{movieCandidate:'tmdb:652754'}}:null}});
+  assert.match(el('detailBody').innerHTML,/Película de ejemplo/);assert.match(el('mediaGrid').innerHTML,/official.jpg/);assert.equal(updates,0,'unchanged selector markup is not reassigned');
+  await until(()=>[...persisted].some(([k,v])=>k.includes('movie-meta:v2:'+id)&&v?.source==='tmdb'));assert(!JSON.stringify([...persisted]).includes(secret));
+  history.back();el('profileBtn').onclick();el('tmdbDisconnect').onclick();assert(!storage.has(tokenKey));assert.match(el('tmdbStatus').textContent,/desconectado/);assert([...persisted].some(([k,v])=>k.includes('movie-meta:v2:'+id)&&v?.source==='tmdb'));
+ }finally{files[movie]=old;storage.clear();persisted.clear();}
 });

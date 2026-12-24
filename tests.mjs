@@ -671,3 +671,31 @@ test('movie-indexed anime OVA resolves exact TMDB or IMDb and start year; exclud
  const noMovieID={...ova,claims:{...ova.claims,P4947:[claim(retired,'deprecated')]}};
  assert.deepEqual(await searchMovieCandidates(imdb,{fetcher:provider(noMovieID)}),[]);
 });
+
+import {createTmdbClient,validTmdbToken,isTmdbMovie} from './tmdb.js';
+const tmdbTestToken='syntheticHeader.syntheticPayloadForTestOnly.syntheticSignature';
+test('official TMDB lookup resolves exact movie URL without IMDb and returns Spanish and safe official artwork',async()=>{
+ const calls=[];
+ const client=createTmdbClient(tmdbTestToken,{fetcher:async(raw,opts)=>{
+  const u=new URL(raw);calls.push(u.pathname);assert.equal(u.origin,'https://api.themoviedb.org');assert.equal(opts.headers.Authorization,'Bearer '+tmdbTestToken);assert.equal(opts.credentials,'omit');assert.equal(opts.redirect,'error');assert.equal(opts.referrerPolicy,'no-referrer');assert(!raw.includes(tmdbTestToken));
+  if(u.pathname==='/3/configuration')return movieJSON({images:{secure_base_url:'https://image.tmdb.org/t/p/'}});
+  assert.equal(u.pathname,'/3/movie/652754');assert.equal(u.searchParams.get('language'),'es-MX');
+  return movieJSON({id:652754,title:'Example OVA',original_title:'Example OVA',release_date:'1993-07-23',poster_path:'/english.jpg',backdrop_path:'/backdrop.jpg',translations:{translations:[{iso_639_1:'es',iso_3166_1:'MX',data:{title:'Especial de prueba'}},{iso_639_1:'es',iso_3166_1:'ES',data:{overview:'Sinopsis en español'}}]},images:{posters:[{iso_639_1:'es',file_path:'/posterEs.jpg'},{iso_639_1:'en',file_path:'https://untrusted.example/x.jpg'}]},genres:[{name:'Animación'}],runtime:48});
+ }});
+ assert.equal(await client.check(),true);const [m]=await client.searchMovies('https://www.themoviedb.org/movie/652754-z');assert(isTmdbMovie(m));assert(m.details);assert.equal(m.title,'Especial de prueba');assert.equal(m.summary,'Sinopsis en español');assert.equal(m.summaryLanguage,'es');assert.equal(m.year,1993);assert.equal(m.poster,'https://image.tmdb.org/t/p/w500/posterEs.jpg');assert.equal(m.imdbId,'');assert.deepEqual(m.posterAlternates,['https://image.tmdb.org/t/p/w500/english.jpg']);assert.deepEqual(calls,['/3/configuration','/3/movie/652754']);
+ assert.deepEqual(await client.searchMovies('https://drive.google.com/file/d/PRIVATE_FILE'),[]);assert.equal(calls.length,2);
+});
+test('TMDB search enforces year and exact automatic match; TV supports direct link',async()=>{
+ const m=(id,title,release_date)=>({id,title,original_title:title,release_date});
+ const client=createTmdbClient(tmdbTestToken,{fetcher:async raw=>{const u=new URL(raw);if(u.pathname==='/3/search/movie')return movieJSON({results:[m(1,'Black Widow','1977-01-01'),m(2,'Black Widow','2021-07-01'),m(3,'Black Widow Returns','2021-01-01')]});if(u.pathname==='/3/tv/123')return movieJSON({id:123,name:'Serie de prueba',original_name:'Example Show',first_air_date:'2020-01-01',poster_path:'/show.jpg',original_language:'es'});throw Error('Unexpected route');}});
+ const auto=await client.searchMovies('Black Widow (2021)');assert.deepEqual(auto.map(x=>x.tmdbId),['2']);
+ const manual=await client.searchMovies('Black Widow (2021)',{manual:true});assert.deepEqual(manual.map(x=>x.tmdbId),['2','3']);
+ const tv=await client.series('https://www.themoviedb.org/tv/123-show');assert.equal(tv.title,'Serie de prueba');assert.equal(tv.source,'tmdb');assert.equal(tv.poster,'https://image.tmdb.org/t/p/w500/show.jpg');
+});
+test('TMDB refuses malformed tokens and handles authentication and rate limits safely',async()=>{
+ assert.equal(validTmdbToken('short-api-key'),'');assert.throws(()=>createTmdbClient('short-api-key'));
+ const unauthorized=createTmdbClient(tmdbTestToken,{fetcher:async()=>new Response(null,{status:401})});
+ await assert.rejects(unauthorized.check(),/TMDB rechazó/);
+ let calls=0;const limited=createTmdbClient(tmdbTestToken,{fetcher:async()=>{calls++;return new Response(null,{status:429})}});
+ await assert.rejects(limited.check(),/limitó/);await assert.rejects(limited.check(),/limitando/);assert.equal(calls,1);
+});
