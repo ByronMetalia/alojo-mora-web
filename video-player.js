@@ -1,34 +1,76 @@
-import {nativeMime,createNativeController} from './native-player.js?v=20261222-native1';
+import {nativeMime,createNativeController} from './native-player.js?v=20261224-recovery1';
+import {PlaybackNetworkError,recoverablePlaybackError,waitForIO,createRecoveringPlayer} from './video-recovery.js';
 // Authenticated, bounded random access. Never put OAuth tokens in a URL or persistent storage.
 export const CHUNK_SIZE=2*1024*1024;
 function retryDelay(ms,signal){return new Promise((resolve,reject)=>{if(signal.aborted){reject(new DOMException('Cancelado','AbortError'));return;}const cancel=()=>{clearTimeout(timer);reject(new DOMException('Cancelado','AbortError'));};const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve();},ms);signal.addEventListener('abort',cancel,{once:true});});}
 export function primeAudioContext(existing){try{const Ctx=globalThis.AudioContext||globalThis.webkitAudioContext;if(!Ctx)return null;const ctx=existing&&existing.state!=='closed'?existing:new Ctx();if(ctx.state!=='running')void ctx.resume().catch(()=>{});return ctx;}catch{return null;}}
 async function retryable(r){if([429,500,502,503,504].includes(r.status))return true;if(r.status!==403)return false;try{const error=await r.clone().json();return error?.error?.errors?.some(x=>/^(rateLimitExceeded|userRateLimitExceeded)$/.test(x.reason))===true;}catch{return false;}}
 
-export function driveRangeSource({id,size,getToken,signal,fetcher=fetch,onUnauthorized=()=>{},maxBytes=Infinity,maxRequests=Infinity,prefetchProfile='network',retryWait=retryDelay}){
+export function driveRangeSource({id,size,getToken,signal,fetcher=fetch,onUnauthorized=()=>{},onNetworkProgress=()=>{},onNetworkRetry=()=>{},maxBytes=Infinity,maxRequests=Infinity,prefetchProfile='network',retryWait=retryDelay,headerTimeoutMs=15000,idleTimeoutMs=12000,now=()=>performance.now()}){
  if(!/^[\w-]{12,160}$/.test(id)||!Number.isSafeInteger(size)||size<=0)throw Error('El archivo no tiene un tamaño válido en Drive.');
- const abort=new AbortController();if(signal?.aborted)abort.abort();else signal?.addEventListener('abort',()=>abort.abort(),{once:true});const url='https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true';
- let totalBytes=0,totalRequests=0;
- async function chunk(start,end){
-  let r;const expected=end-start;if(totalBytes+expected>maxBytes)throw Error('Límite de datos para la miniatura.');totalBytes+=expected;
-  for(let attempt=0;attempt<4;attempt++){
-   if(++totalRequests>maxRequests)throw Error('Límite de solicitudes para la miniatura.');const token=getToken();if(!token)throw Error('Reconecta Google Drive para reproducir.');
-   try{r=await fetcher(url,{headers:{Authorization:'Bearer '+token,Range:'bytes='+start+'-'+(end-1)},signal:abort.signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});}
-   catch(err){if(abort.signal.aborted||attempt===3||maxBytes!==Infinity)throw err;await retryWait(400*2**attempt,abort.signal);continue;}
-   if(attempt===3||maxBytes!==Infinity||!await retryable(r))break;
-   await r.body?.cancel().catch(()=>{});await retryWait(400*2**attempt+Math.random()*200,abort.signal);
+ const abort=new AbortController();const stop=()=>abort.abort();if(signal?.aborted)stop();else signal?.addEventListener('abort',stop,{once:true});
+ const url='https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true';
+ let totalBytes=0,totalRequests=0,rangeBytes=CHUNK_SIZE;
+ const minRange=256*1024;
+ const cancelResponse=r=>{try{void r?.body?.cancel().catch(()=>{});}catch{}};
+ async function chunk(start,end,readSignal){
+  const expected=end-start;if(totalBytes+expected>maxBytes)throw Error('Límite de datos para la miniatura.');totalBytes+=expected;
+  const attempts=maxBytes===Infinity?4:1;
+  for(let attempt=0;attempt<attempts;attempt++){
+   if(readSignal.aborted)throw readSignal.reason||new DOMException('Cancelado','AbortError');
+   if(++totalRequests>maxRequests)throw Error('Límite de solicitudes para la miniatura.');
+   const token=getToken();if(!token)throw Error('Reconecta Google Drive para reproducir.');
+   const request=new AbortController(),cancel=()=>request.abort(readSignal.reason);readSignal.addEventListener('abort',cancel,{once:true});
+   let r,reader;const began=now();
+   try{
+    try{r=await waitForIO(()=>fetcher(url,{headers:{Authorization:'Bearer '+token,Range:'bytes='+start+'-'+(end-1)},signal:request.signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'}),request,headerTimeoutMs,'Drive no respondió a tiempo.');}
+    catch(err){if(readSignal.aborted)throw err;throw recoverablePlaybackError(err)?err:new PlaybackNetworkError('No se pudo conectar con Drive.',err);}
+    if(r.status===401){onUnauthorized();throw Error('El permiso de Drive venció.');}
+    if(await waitForIO(()=>retryable(r),request,idleTimeoutMs,'Drive no respondió a tiempo.'))throw new PlaybackNetworkError('Drive está limitando el tráfico o no está disponible.');
+    if(r.status!==206&&!(r.status===200&&start===0&&end===size))throw Error(r.status===403||r.status===404?'Drive no permite leer este archivo.':'Drive no entregó el fragmento solicitado ('+r.status+').');
+    const range=r.headers.get('content-range');
+    if(range&&range!=='bytes '+start+'-'+(end-1)+'/'+size)throw Error('Drive devolvió un rango inesperado.');
+    const bytes=new Uint8Array(expected);reader=r.body?.getReader();
+    if(!reader)throw new PlaybackNetworkError('Drive no devolvió datos.');
+    let offset=0,lastData=now();
+    while(true){
+     let result;try{result=await waitForIO(()=>reader.read(),request,Math.max(1,idleTimeoutMs-(now()-lastData)),'Se interrumpió la descarga de vídeo.');}
+     catch(err){if(readSignal.aborted)throw err;throw recoverablePlaybackError(err)?err:new PlaybackNetworkError('Se interrumpió la descarga de vídeo.',err);}
+     if(result.done)break;
+     const value=result.value;if(!value?.length)continue;
+     if(offset+value.length>expected)throw Error('Fragmento de Drive demasiado grande.');
+     bytes.set(value,offset);offset+=value.length;lastData=now();onNetworkProgress({bytes:value.length});
+    }
+    if(offset!==expected)throw new PlaybackNetworkError('Fragmento de Drive incompleto.');
+    // Adjust transport fragment sizes to latency, not the encoded video bitrate.
+    if(maxBytes===Infinity&&expected>=rangeBytes/2){
+     const elapsed=now()-began;if(elapsed>4000)rangeBytes=Math.max(minRange,Math.floor(rangeBytes/2));
+     else if(elapsed<1000)rangeBytes=Math.min(CHUNK_SIZE,rangeBytes*2);
+    }
+    if(attempt>0)onNetworkRetry({recovered:true,attempt});
+    return bytes;
+   }catch(err){
+    if(readSignal.aborted||!recoverablePlaybackError(err)||attempt===attempts-1)throw err;
+    rangeBytes=Math.max(minRange,Math.floor(rangeBytes/2));onNetworkRetry({recovered:false,attempt:attempt+1});
+    // Discard partial data before retrying the exact same byte range.
+    request.abort();await retryWait(400*2**attempt+Math.random()*200,readSignal);
+   }finally{
+    readSignal.removeEventListener('abort',cancel);request.abort();
+    if(reader){try{void reader.cancel().catch(()=>{});}catch{}try{reader.releaseLock();}catch{}}
+    else cancelResponse(r);
+   }
   }
-  if(await retryable(r)){await r.body?.cancel().catch(()=>{});throw Error('Drive está limitando el tráfico o no está disponible. Intenta reproducir en unos momentos.');}
-
-  if(r.status===401){onUnauthorized();throw Error('El permiso de Drive venció.');}
-  if(r.status!==206&&!(r.status===200&&start===0&&end===size)){await r.body?.cancel().catch(()=>{});throw Error(r.status===403||r.status===404?'Drive no permite leer este archivo.':'Drive no entregó el fragmento solicitado ('+r.status+').');}
-  const range=r.headers.get('content-range');if(range&&range!=='bytes '+start+'-'+(end-1)+'/'+size){await r.body?.cancel().catch(()=>{});throw Error('Drive devolvió un rango inesperado.');}
-  // Bound memory even if a server incorrectly returns too many bytes.
-  const bytes=new Uint8Array(expected),reader=r.body?.getReader();if(!reader)throw Error('Drive no devolvió datos.');
-  let offset=0;try{while(true){const {value,done}=await reader.read();if(done)break;if(offset+value.length>expected)throw Error('Fragmento de Drive demasiado grande.');bytes.set(value,offset);offset+=value.length;}}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
-  if(offset!==expected)throw Error('Fragmento de Drive incompleto.');return bytes;
  }
- return {getSize:()=>size,read(start,end){let at=start;return new ReadableStream({async pull(controller){if(at>=end){controller.close();return;}try{const stop=Math.min(end,at+CHUNK_SIZE);controller.enqueue(await chunk(at,stop));at=stop;if(at===end)controller.close();}catch(err){controller.error(err);}}});},dispose:()=>abort.abort(),maxCacheSize:24*1024*1024,prefetchProfile,handleUnhandledError:()=>{}};
+ return {getSize:()=>size,read(start,end){
+  let at=start;const local=new AbortController(),cancel=()=>local.abort(abort.signal.reason);
+  if(abort.signal.aborted)cancel();else abort.signal.addEventListener('abort',cancel,{once:true});
+  const release=()=>abort.signal.removeEventListener('abort',cancel);
+  return new ReadableStream({async pull(controller){
+   if(at>=end){release();controller.close();return;}
+   try{const stop=Math.min(end,at+rangeBytes);const bytes=await chunk(at,stop,local.signal);if(local.signal.aborted)return;controller.enqueue(bytes);at=stop;if(at===end){release();controller.close();}}
+   catch(err){release();if(!local.signal.aborted||abort.signal.aborted)try{controller.error(err);}catch{}}
+  },cancel(){release();local.abort();}});
+ },dispose:()=>{signal?.removeEventListener('abort',stop);abort.abort();},maxCacheSize:24*1024*1024,prefetchProfile,handleUnhandledError:()=>{}};
 }
 let modules;
 async function loadDecoders(){
@@ -115,8 +157,9 @@ export function audioMaySchedule(timestamp,renderMedia,displayedThrough,latency,
  return timestamp<=renderMedia+.4&&timestamp+offset<=displayedThrough+margin;
 }
 
-export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onEnded=()=>{},onTracks,onQuality=()=>{},quality='720',startAt=0,audioContext=null,audioDelay=DEFAULT_AUDIO_DELAY,decoderModule=null,nativeElement=null,preferNative=true,onMode=()=>{}}){
- const mb=decoderModule||await loadDecoders(),source=driveRangeSource({id:item.id,size:item.size,getToken,signal,onUnauthorized});
+export function createVideoPlayer(options){return createRecoveringPlayer(options,createVideoCore);}
+async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onEnded=()=>{},onTracks,onQuality=()=>{},quality='720',startAt=0,audioContext=null,audioDelay=DEFAULT_AUDIO_DELAY,decoderModule=null,nativeElement=null,preferNative=true,onMode=()=>{},onNetworkProgress=()=>{},resumeExact=false}){
+ const mb=decoderModule||await loadDecoders(),source=driveRangeSource({id:item.id,size:item.size,getToken,signal,onUnauthorized,onNetworkProgress,onNetworkRetry:({recovered,attempt})=>onStatus(recovered?'Descarga recuperada.':'Reconectando a Drive · fragmento '+attempt+' de 3…')});
  const input=new mb.Input({source:new mb.CustomSource(source),formats:mb.ALL_FORMATS});
  let native=null,nativeAllowed=preferNative,disposed=false,generation=0,ctx=audioContext,gain,videoSink,audioSink,selected=-1,tracks=[],duration=0,first=0,position=0,base=0,clockStart=0,playing=false,loading=false,frameId=0,iterators=[],nodes=new Set(),volume=1,bufferRetries=0;
  const c=canvas.getContext('2d',{alpha:false});
@@ -132,7 +175,7 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
   frame.drawWithFit(c,{fit:'contain'});
  }finally{frame.close();}
  }
- function error(err){stop();onError(err?.message||'No fue posible reproducir este archivo.');}
+ function error(err){stop();onError(err?.message||'No fue posible reproducir este archivo.',err);}
  function dispose(){if(disposed)return;native?.dispose();native=null;stop();disposed=true;if(nativeElement)nativeElement.hidden=true;canvas.hidden=false;input.dispose();source.dispose();if(gain)try{gain.disconnect();}catch{}if(ctx&&!audioContext)void ctx.close().catch(()=>{});}
  let video,originalWidth,originalHeight,dimensions,currentQuality=normalizeQuality(quality);
  function showCanvas(){
@@ -151,7 +194,7 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
    }
    if(disposed||signal?.aborted||currentQuality!=='original'||!tracks[selected].nativeSupported)return false;
    native=createNativeController({mb,video,tracks,selected,media:nativeElement,first,duration,startAt:position,mime:tracks[selected].mime,signal,onUpdate,onStatus,onEnded,
-    onTracks,onFailure:(err,p,resume)=>{if(disposed||!native)return;nativeAllowed=false;deactivateNative(p);onStatus('Motor nativo no disponible. Recuperando con el reproductor compatible…');if(resume)void play();}});
+    onTracks,onFailure:(err,p,resume)=>{if(disposed||!native)return;if(recoverablePlaybackError(err)){deactivateNative(p);onError(err.message,err);return;}nativeAllowed=false;deactivateNative(p);onStatus('Motor nativo no disponible. Recuperando con el reproductor compatible…');if(resume)void play();}});
    native.setVolume(volume);canvas.hidden=true;nativeElement.hidden=false;onMode('native');return true;
   }catch{return false;}
  }
@@ -168,7 +211,7 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
   if(!Number.isFinite(duration)||duration<=0)throw Error('No se pudo determinar la duración.');
   [originalWidth,originalHeight]=await Promise.all([video.getDisplayWidth(),video.getDisplayHeight()]);applyQuality(currentQuality);
   if(selected>=0)audioSink=new mb.AudioBufferSink(tracks[selected].track);
-  position=clampTime(startAt,duration);if(position>=duration-1)position=0;
+  position=clampTime(startAt,duration);if(!resumeExact&&position>=duration-1)position=0;
   onTracks(tracks.map(({index,label,supported})=>({index,label,supported})),selected);
   if(await activateNative())onStatus('Listo · motor nativo');else{showCanvas();onStatus('Listo · '+(codec||item.format)+(selected>=0?' / '+tracks[selected].codec:''));}update();
  }catch(err){dispose();throw err;}
@@ -206,7 +249,7 @@ export async function createVideoPlayer({item,canvas,getToken,signal,onUnauthori
     if(!active(g))return;
     const p=clampTime(Math.max(base,Math.min(current(),audioEnd-first+soundOffset,displayedThrough()-first)-.04),duration);
     stop();position=p;
-    if(bufferRetries>=2){onStatus('Reproducción pausada para mantener audio e imagen sincronizados. Pulsa reproducir para continuar.');update();return;}
+    if(bufferRetries>=2){update();onError('No hay suficientes datos para mantener audio e imagen sincronizados.',new PlaybackNetworkError('Búfer insuficiente para continuar.'));return;}
     bufferRetries++;recoveries++;const retry=generation;loading=true;onStatus('Sincronizando audio y vídeo…');update();
     void delay(650*bufferRetries).then(()=>{if(active(retry)){loading=false;void play();}});
    }

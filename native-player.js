@@ -5,7 +5,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const aborted=()=>new DOMException('Cancelado','AbortError');
 const check=signal=>{if(signal.aborted)throw aborted();};
 const MAX_PENDING_BYTES=64*1024*1024;
-const BUFFER_AHEAD=22,KEEP_BEHIND=20;
+const BUFFER_AHEAD=22,KEEP_BEHIND=20,START_AHEAD=3;
 
 export function nativeMime(videoCodec,audioCodec){
  if(!/^avc[13]\.[0-9a-f]{6}$/i.test(videoCodec||'')||!/^mp4a\.40\.\d+$/i.test(audioCodec||''))return '';
@@ -76,7 +76,7 @@ export async function remuxAvcAac({mb,video,audio,first,startAt,signal,onBytes,w
 // Manage one streaming session at a time. Unbuffered seeks restart from the
 // nearest earlier keyframe (and matching AAC packet), not from the whole file.
 export function createNativeController({mb,video,tracks,selected,media,first,duration,startAt=0,mime,onUpdate,onStatus,onEnded,onFailure,onTracks,signal}){
- let position=Math.min(Math.max(0,startAt),duration),wanted=false,loading=false,disposed=false,session=null,volume=1,trackIndex=selected,frameTime=null,frameCallback=0,failed=false;
+ let position=Math.min(Math.max(0,startAt),duration),wanted=false,loading=false,disposed=false,session=null,volume=1,trackIndex=selected,frameTime=null,frameCallback=0,failed=false,refillTarget=START_AHEAD,lastStall=null;
  const clamp=p=>Math.max(0,Math.min(duration,Number(p)||0));
  const valid=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  const current=()=>session?.started?clamp(media.currentTime):position;
@@ -107,6 +107,7 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
   let ms,url;try{ms=new MediaSource();url=URL.createObjectURL(ms);}catch(err){fail(err);return;}
   const abort=new AbortController(),s={ms,abort,url,started:false,at:position,sb:null};session=s;
   const sg=abort.signal;
+  s.refilling=false;s.finished=false;
   try{
    const open=onceEvent(ms,'sourceopen',sg,()=>{media.src=url;},15000);if(wanted)void requestPlay(s);
    await open;check(sg);if(!valid(s))return;
@@ -116,6 +117,11 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
     const cut=media.currentTime-KEEP_BEHIND;
     if(cut>0&&sb.buffered.length&&sb.buffered.start(0)<cut-8)await appendOp(()=>sb.remove(0,cut));
    }
+   const resumeRefill=()=>{
+    if(!s.refilling||!wanted||!valid(s))return;
+    const p=clamp(media.currentTime),range=bufferedRange(sb.buffered,p),need=Math.min(refillTarget,Math.max(0,duration-p));
+    if(range&&(range.end-p>=need-.05||s.finished&&range.end>p)){s.refilling=false;void requestPlay(s);}
+   };
    const onBytes=async data=>{
     if(!valid(s))throw aborted();
     await evict();
@@ -123,9 +129,12 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
     catch(e){if(e.name!=='QuotaExceededError')throw e;const cut=media.currentTime-3;if(cut<=0)throw e;await appendOp(()=>sb.remove(0,cut));await appendOp(()=>sb.appendBuffer(data));}
     const ready=bufferedRange(sb.buffered,s.at,0);
     const firstRange=sb.buffered.length&&sb.buffered.start(0)>s.at?sb.buffered.start(0):null;
-    if(!s.started&&(ready||firstRange!==null)){
+    const begin=ready?s.at:firstRange,range=ready||(firstRange!==null?bufferedRange(sb.buffered,firstRange):null);
+    const startup=Math.min(START_AHEAD,Math.max(0,duration-(begin??s.at)));
+    if(!s.started&&range&&range.end-begin>=startup-.05){
      s.started=true;media.currentTime=ready?s.at:firstRange;playFrames(s);loading=wanted;report();if(wanted)void requestPlay(s);
     }
+    resumeRefill();
    };
    const waitDemand=async()=>{
     while(valid(s)&&s.started){
@@ -137,18 +146,18 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
    };
    void (async()=>{
     await remuxAvcAac({mb,video,audio:tracks[trackIndex].track,first,startAt:s.at,signal:sg,onBytes,waitDemand});
-    if(!valid(s))return;
+    if(!valid(s))return;s.finished=true;
     if(!s.started){const range=sb.buffered;if(!range.length)throw Error('No se recibió vídeo reproducible.');s.started=true;media.currentTime=Math.max(range.start(0),Math.min(s.at,range.end(range.length-1)-.01));playFrames(s);if(wanted)void requestPlay(s);}
-    if(ms.readyState==='open'&&!sb.updating)ms.endOfStream();
+    resumeRefill();if(ms.readyState==='open'&&!sb.updating)ms.endOfStream();
    })().catch(e=>{if(valid(s))fail(e);});
    // Some browsers require play() during the tap itself; after the initial
    // buffer it is requested again. Never bypass autoplay restrictions.
   }catch(err){if(valid(s))fail(err);}
  }
- function eventUpdate(){if(!session||disposed)return;if(session.started)position=current();report();}
+ function eventUpdate(){if(!session||disposed)return;if(session.started)position=current();if(lastStall!==null&&!loading&&position-lastStall>=30){refillTarget=START_AHEAD;lastStall=null;}report();}
  const listeners={
-  timeupdate:eventUpdate,playing(){if(!session||!wanted)return;loading=false;onStatus('Reproduciendo · motor nativo');eventUpdate();},
-  waiting(){if(wanted){loading=true;onStatus('Cargando vídeo…');eventUpdate();}},
+  timeupdate:eventUpdate,playing(){if(!session||!wanted)return;if(!session.started){media.pause();loading=true;eventUpdate();return;}loading=false;onStatus('Reproduciendo · motor nativo');eventUpdate();},
+  waiting(){if(wanted){loading=true;if(session?.started&&!session.finished&&current()<duration-.2){if(!session.refilling){const p=current();if(lastStall!==null&&p-lastStall<20)refillTarget=Math.min(12,refillTarget+2);else refillTarget=START_AHEAD;lastStall=p;session.refilling=true;media.pause();}onStatus('Conexión lenta · recargando búfer de vídeo…');}else onStatus('Cargando vídeo…');eventUpdate();}},
   seeking(){if(wanted){loading=true;eventUpdate();}},
   seeked(){if(session){loading=false;eventUpdate();}},
   pause(){if(session&&!wanted){loading=false;eventUpdate();}},
@@ -161,8 +170,8 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
  return {
   get duration(){return duration},get position(){return current()},get playing(){return wanted||loading},
   play(){if(disposed||wanted)return;if(current()>=duration-.08){void startSession(0,true);return;}wanted=true;if(session){loading=!session.started;report();if(session.started)void requestPlay(session);}else void startSession(position,true);},
-  pause(){position=current();wanted=loading=false;media.pause();onStatus('En pausa');report();},
-  seek(value){const next=clamp(value),resume=wanted;position=next;if(session?.started&&bufferedRange(media.buffered,next)){media.currentTime=next;report();}else void startSession(next,resume);},
+  pause(){position=current();wanted=loading=false;if(session)session.refilling=false;media.pause();onStatus('En pausa');report();},
+  seek(value){const next=clamp(value),resume=wanted;position=next;if(session?.started&&bufferedRange(media.buffered,next)){session.refilling=false;media.currentTime=next;report();if(resume)void requestPlay(session);}else void startSession(next,resume);},
   setVolume(v){volume=Math.max(0,Math.min(1,Number(v)||0));media.volume=volume;},
   async selectAudio(index){const t=tracks[index];if(!t||t.codec!=='aac'||!t.nativeSupported)return false;if(index===trackIndex)return true;const p=current(),resume=wanted;trackIndex=index;mime=t.mime;onTracks?.(tracks.map(({index,label,supported})=>({index,label,supported})),index);await startSession(p,resume);return true;},
   dispose
