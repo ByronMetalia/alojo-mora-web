@@ -99,3 +99,35 @@ test('legacy cinema caches are skipped until explicit revision confirmation',asy
  const yes=createMasterCacheReader({section:'movies',namespace:ns,cacheRead,confirmLegacy:async()=>true});
  assert.equal((await exportMaster({...opts,read:yes})).manifest.entries[0].metadata.title,'Example');
 });
+
+import {readMasterFolder,folderRole,collectMasterViews} from './master-drive.js';
+test('private Drive transport reads only the unique direct manifest and exact hashed child asset',async()=>{
+ const r=await make(book,png),entry=r.manifest.entries[0],ref=entry.art;
+ const mf={id:'TEST_MANIFEST_FILE_12345',name:'alojo-catalogo-v1.json',mimeType:'application/json',size:String(new TextEncoder().encode(r.json).length)};
+ const af={id:'TEST_ART_FOLDER_12345',name:'alojo-portadas',mimeType:'application/vnd.google-apps.folder'};
+ const f={id:'TEST_ART_FILE_12345',name:artPath(ref).split('/')[1],mimeType:ref.mime,size:String(ref.size)};
+ const ctx={...options,info:{ownedByMe:false,capabilities:{canEdit:false}},children:[mf,af]};
+ const calls=[];
+ const request=async(p,q,raw)=>{calls.push([p,q,raw]);if(p==='files/'+mf.id)return new Response(r.json);if(p==='files')return {files:[f]};if(p==='files/'+f.id)return new Response(png);throw Error('unexpected '+p);};
+ const got=await readMasterFolder(ctx,request);assert.equal(got.rows.size,1);assert.equal(calls.length,1);
+ assert(await verifyArt(ref,await got.readArt(ref)));assert.equal(calls.length,3);assert.match(calls[1][1].q,new RegExp(af.id));
+ const views=collectMasterViews([{ctx,result:got}]);assert(views.readers.has(item.id));assert.equal(views.records.get(item.id).entry.metadata.title,book.title);
+ assert.equal(await readMasterFolder({...ctx,children:[mf,mf]},request),null);
+ assert.equal(await readMasterFolder({...ctx,info:{}},request),null);
+});
+test('private transport rejects wrong folder, size mismatch, invalid raster and ambiguous roles',async()=>{
+ const r=await make(book,png),mf={id:'TEST_MANIFEST_FILE_12345',name:'alojo-catalogo-v1.json',mimeType:'application/json',size:String(new TextEncoder().encode(r.json).length)};
+ const ctx={...options,info:{ownedByMe:true},children:[mf]};
+ assert.equal(folderRole({ownedByMe:true}),'owner');assert.equal(folderRole({ownedByMe:false,capabilities:{canEdit:true}}),'unknown');
+ await assert.rejects(readMasterFolder({...ctx,folderId:'ANOTHER_FOLDER_12345'},async()=>new Response(r.json)));
+ await assert.rejects(readMasterFolder(ctx,async()=>new Response(r.json+' ')));
+ const result=await readMasterFolder(ctx,async()=>new Response(r.json));assert.equal(await result.readArt(r.manifest.entries[0].art),null);
+});
+test('conflicting series group fiches are omitted rather than selecting a random one',async()=>{
+ const a={...item,id:'TEST_SERIES_A_12345',kind:'series',group:'Serie ficticia',fileName:'S01E01.mkv'},b={...a,id:'TEST_SERIES_B_12345',fileName:'S01E02.mkv'};
+ const opts={section:'series',folderId,items:[a,b]};
+ const r=await exportMaster({...opts,read:async i=>({metadata:{id:i.id===a.id?1:2,tmdbId:i.id===a.id?'1':'2',title:'Serie'}})});
+ const rows=matchMaster(r.json,opts),ctx={...opts,info:{ownedByMe:false,capabilities:{canEdit:false}}};
+ const views=collectMasterViews([{ctx,result:{rows,readArt:async()=>null}}]);
+ assert.equal(views.records.size,2);assert.equal(views.series.size,0);
+});
