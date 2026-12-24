@@ -124,3 +124,46 @@ export async function fetchMovieMetadata(raw,{override='',fetcher=fetch,signal}=
  const posters=[...new Set([safeMovieImage(m?.poster),safeMovieImage(selected.poster),commons,'https://images.metahub.space/poster/medium/'+selected.id+'/img'].filter(Boolean))];
  return {id:selected.id,title,originalTitle:plain(m?.name)||title,year,poster:posters[0],posterAlternates:posters.slice(1),backdrop:safeMovieImage(m?.background),summary,summaryLanguage,genres:arr(m?.genres||m?.genre).map(g=>genres[g.toLowerCase()]||g),runtime:Number.isFinite(runtime)&&runtime>0?runtime:null,rating:Number.isFinite(rating)&&rating>0&&rating<=10?rating:null,director:arr(m?.director),cast:arr(m?.cast),country:arr(m?.country),wiki:selected.wiki||'',link:'https://www.imdb.com/title/'+selected.id+'/'};
 }
+
+
+// The manual lookup intentionally offers candidates instead of guessing a match.
+// Only the user's explicit selection can override the automatic title match.
+function candidateMeta(source){
+ if(!source||!IMDB.test(source.id||'')||!plain(source.title))return null;
+ const id=source.id.toLowerCase(),title=plain(source.title).slice(0,160),year=yr(source);
+ const posters=[...new Set([source.poster,...(Array.isArray(source.posterAlternates)?source.posterAlternates:[]),'https://images.metahub.space/poster/medium/'+id+'/img'].map(safeMovieImage).filter(Boolean))];
+ return {id,title,originalTitle:plain(source.originalTitle||title).slice(0,160),year,poster:posters[0]||'',posterAlternates:posters.slice(1,4),backdrop:safeMovieImage(source.backdrop),summary:plain(source.summary).slice(0,900),summaryLanguage:source.summaryLanguage==='es'?'es':source.summary?'en':'',genres:arr(source.genres),runtime:Number(source.runtime)>0&&Number(source.runtime)<=1000?Number(source.runtime):null,rating:Number(source.rating)>0&&Number(source.rating)<=10?Number(source.rating):null,director:arr(source.director),cast:arr(source.cast),country:arr(source.country),wiki:/^https:\/\/(?:es|en)\.wikipedia\.org\/\?curid=\d+$/.test(source.wiki||'')?source.wiki:'',link:'https://www.imdb.com/title/'+id+'/'};
+}
+export async function searchMovieCandidates(raw,{fetcher=fetch,signal}={}){
+ const opts={fetcher,signal},identity=movieIdentity(raw),provided=explicitId(raw);
+ if(provided){const found=await fetchMovieMetadata('',{override:provided,...opts});return found?[candidateMeta(found)].filter(Boolean):[];}
+ if(!identity.name||identity.name.length>160||/https?:|[\\/]/i.test(identity.name))return [];
+ // "Example 2" often isn't the official title. Search the franchise as well,
+ // including when a year was supplied, but never automatically select a sequel.
+ const base=identity.name.replace(/\s+(?:(?:parte|part|capítulo|chapter)\s+)?(?:[2-9]|[1-9]\d|II|III|IV|V|VI|VII|VIII|IX|X)$/i,'').trim();
+ const terms=[...new Set([identity.name,base].filter(Boolean))];
+ const queries=await Promise.all(terms.map(term=>json(API+'/catalog/movie/top/search='+encodeURIComponent(term)+'.json',opts)));
+ if(signal?.aborted)return [];
+ const options=new Map();
+ const add=c=>{const normalized=candidateMeta(c);if(normalized&&!options.has(normalized.id))options.set(normalized.id,normalized);};
+ for(const q of queries)for(const m of (Array.isArray(q?.metas)?q.metas.slice(0,32):[]))if(valid(m))add({id:m.id||m.imdb_id,title:m.name,year:yr(m),poster:m.poster,backdrop:m.background,summary:m.description,summaryLanguage:'en',genres:arr(m.genres||m.genre).map(g=>genres[g.toLowerCase()]||g),runtime:Number.parseInt(String(m.runtime||''),10),rating:m.imdbRating,director:m.director,cast:m.cast,country:m.country});
+ // Exact foreign titles and independent films may be absent from the catalog.
+ if(![...options.values()].some(m=>same(m.title,identity.name)||norm(m.title).startsWith(norm(base)))){
+  const matches=await Promise.all([searchWiki(identity,opts,'es'),searchWiki(identity,opts,'en'),searchWikidata(identity,opts)]);
+  for(const rows of matches)for(const m of rows){
+   const poster=m.poster||((m.posterName&&!signal?.aborted)?await commonsPoster(m.posterName,opts):'');
+   add({...m,title:m.localized||identity.name,poster});
+  }
+ }
+ if(signal?.aborted)return [];
+ const rank=m=>(identity.year&&m.year===identity.year?20:0)+(same(m.title,identity.name)?10:0)+(norm(m.title).startsWith(norm(base))?4:0);
+ return [...options.values()].sort((a,b)=>rank(b)-rank(a)).slice(0,12);
+}
+export async function selectMovieCandidate(candidate,{fetcher=fetch,signal}={}){
+ const seed=candidateMeta(candidate);if(!seed||signal?.aborted)return null;
+ const detailed=await fetchMovieMetadata('',{override:seed.id,fetcher,signal});
+ if(signal?.aborted)return null;
+ if(!detailed)return seed;
+ return {...seed,...detailed,poster:safeMovieImage(detailed.poster)||seed.poster,posterAlternates:[...new Set([...movieCandidatePosters(detailed),...movieCandidatePosters(seed)])].filter(url=>url!==(safeMovieImage(detailed.poster)||seed.poster)).slice(0,3)};
+}
+function movieCandidatePosters(m){return [m.poster,...(m.posterAlternates||[])].map(safeMovieImage).filter(Boolean);}

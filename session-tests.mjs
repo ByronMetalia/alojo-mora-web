@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./movie-metadata.js?v=20261223-posters2'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./movie-metadata.js?v=20261223-filmsearch3'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -323,4 +323,34 @@ test('movie folders unfold only the selected collection and current level in dro
   assert.equal(el('mediaSubgroupLabel').hidden,true);assert.match(el('mediaGrid').innerHTML,new RegExp(e));
   el('mediaGroup').onchange({target:{value:''}});assert.equal(el('mediaSubgroupLabel').hidden,true);assert.match(el('mediaResult').textContent,/5 películas/);
  }finally{files[movie]=previous;for(const id of [collection,saga,trilogy,other,otherSaga])delete files[id];for(const f of [f1,f2,f3,f4,f5])dirs.splice(dirs.indexOf(f),1);}
+});
+
+test('movie search offers selectable posters, leaves prior fiche unchanged on failure and remembers explicit selection',async()=>{
+ storage.clear();persisted.clear();extra=false;
+ const old=files[movie],id='MOVIE_SEARCH_TEST_12345',poster='https://image.tmdb.org/t/p/w500/second.jpg';
+ files[movie]=[{id,name:'Example Hero 2 (2021).mp4',mimeType:'video/mp4',size:'1024'}];
+ const seed={id:'tt2000002',type:'movie',name:'Example Hero: The Return',releaseInfo:'2021',poster},first={id:'tt2000001',type:'movie',name:'Example Hero',releaseInfo:'2018',poster:'https://image.tmdb.org/t/p/w500/first.jpg'};
+ const setupProvider=()=>{const original=globalThis.fetch;globalThis.fetch=async(raw,opts)=>{const u=new URL(raw);
+  if(u.hostname==='v3-cinemeta.strem.io'){
+   if(u.pathname.includes('/catalog/'))return new Response(JSON.stringify({metas:decodeURIComponent(u.pathname).endsWith('search=Example Hero.json')?[first,seed]:[]}));
+   if(u.pathname.includes('/meta/movie/tt2000002'))return new Response(JSON.stringify({meta:{...seed,description:'The correct sequel.',runtime:'97 min'}}));
+   return new Response('{}');
+  }return original(raw,opts);
+ };};
+ const search=async value=>{el('movieLookupInput').value=value;el('movieLookupInput').oninput();await el('movieLookupForm').onsubmit({preventDefault(){}});};
+ try{
+  await boot(books);setupProvider();await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));sectionClick('movies');
+  el('mediaGrid').onclick({target:{closest:sel=>sel==='[data-open]'?{dataset:{open:id}}:null}});
+  assert.equal(el('movieLookupPanel').hidden,false);assert.match(el('movieLookupInput').value,/Example Hero 2 \(2021\)/);
+  await search('Not found');assert.match(el('movieLookupStatus').textContent,/No encontramos resultados/);
+  assert.match(el('detailBody').innerHTML,/Example Hero 2/);
+  await search('Example Hero 2 (2021)');
+  assert.match(el('movieLookupResults').innerHTML,/tt2000002/);assert.match(el('movieLookupResults').innerHTML,/Example Hero: The Return/);assert.match(el('movieLookupResults').innerHTML,/tt2000001/);assert.match(el('movieLookupResults').innerHTML,/second\.jpg/);
+  assert.doesNotMatch(el('detailBody').innerHTML,/The correct sequel/,'results are not applied until explicit selection');
+  await el('movieLookupResults').onclick({target:{closest:sel=>sel==='[data-movie-candidate]'?{dataset:{movieCandidate:'tt2000002'}}:null}});
+  assert.equal(el('movieLookupPanel').hidden,true);assert.match(el('detailBody').innerHTML,/Example Hero: The Return/);assert.match(el('detailBody').innerHTML,/The correct sequel/);assert.match(el('mediaGrid').innerHTML,/second\.jpg/);
+  await until(()=>[...persisted.entries()].some(([key,v])=>key.includes('movie-meta:v2:'+id)&&v?.manual&&v?.id==='tt2000002'));
+  // Reopen while disconnected: the selected fiche must still display.
+  await boot();await until(()=>el('login').hidden);sectionClick('movies');await until(()=>el('mediaGrid').innerHTML.includes(poster));assert.match(el('mediaGrid').innerHTML,/Example Hero: The Return/);
+ }finally{files[movie]=old;}
 });

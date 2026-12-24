@@ -2,7 +2,7 @@ import {GOOGLE_CLIENT_ID} from './config.js';
 import {createMusicUI} from './music-ui.js?v=20261223-stream1';
 import {scope,norm,esc,validId,folderId,scanCollection,SECTIONS,previewCount,matchScore,safeCover,similarity,episodeInfo,groupEpisodes,compareEpisodes,movieFolderNavigation,movieInFolder} from './library.js?v=20261223-folders2';
 import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect,normalizeAudioDelay} from './video-player.js?v=20261222-native1';
-import {movieIdentity,fetchMovieMetadata,safeMovieImage,safeMovieLink,localMovieMetadata} from './movie-metadata.js?v=20261223-posters2';
+import {movieIdentity,fetchMovieMetadata,safeMovieImage,safeMovieLink,localMovieMetadata,searchMovieCandidates,selectMovieCandidate} from './movie-metadata.js?v=20261223-filmsearch3';
 import {seriesIdentity,fetchSeriesMetadata,safeSeriesImage,safeSeriesLink} from './series-metadata.js?v=20261222-series3';
 import {normalizeBrightness,brightnessAfterMovement,BRIGHTNESS_MIN,BRIGHTNESS_MAX,createScreenKeeper} from './player-comfort.js?v=20261222-sync2';
 const $=id=>document.getElementById(id);
@@ -24,6 +24,7 @@ const screenKeeper=createScreenKeeper({request:typeof navigator.wakeLock?.reques
 let videoQuality=normalizeQuality(readLocal(VIDEO_QUALITY_KEY)),videoAspect=normalizeAspect(readLocal(VIDEO_ASPECT_KEY));
 let selectedSeries='',selectedSeason=null,playerSeason=null,seriesMetaVersion=0,seriesMetaRunning=false,seriesMetaAbort,seriesMetaQueue=new Map(),seriesMetas=new Map();
 let movieMetas=new Map(),movieMetaQueue=new Map(),movieMetaGeneration=0,movieMetaRunning=false,movieMetaActive='',movieMetaAbort;
+let movieLookupSession=null;
 let episodePreviewObserver,episodePreviewAbort,episodePreviewRunning=false,episodePreviewQueue=new Set(),episodePreviewMap=new Map(),episodePreviewFailed=new Set();
 const SYNC_INTERVAL=5*60*1000, SNAPSHOT_KEY='alojo-remembered-catalog-v2';
 let remembered=false,catalogLoaded=false,loginHint='',accountEmail='',authBusy=false,snapshotBusy=false,authVerified=false;
@@ -326,7 +327,7 @@ function movieHero(item){
  const facts=movieFacts(item),summary=m?.summary||item.description||'',original=m?.originalTitle&&norm(m.originalTitle)!==norm(title)?m.originalTitle:'';
  if(m?.rating)facts.push('IMDb '+m.rating.toFixed(1)+'/10');
  const info=[['Título original',original],['Dirección',m?.director?.join(', ')],['Reparto',m?.cast?.join(', ')],['País',m?.country?.join(', ')]].filter(([,value])=>value);
- return '<div class="feature-stage feature-movie'+(poster&&!backdrop?' movie-poster-only':'')+'">'+featureArt(backdrop||poster||movieArt(item),poster)+'<div class="feature-copy"><span class="feature-type">Película</span><h2>'+esc(title)+'</h2><p class="feature-meta">'+esc(facts.join(' · ')||item.format)+'</p>'+featureProgress(item)+'<div class="feature-actions"><button class="feature-play" data-play="'+esc(item.id)+'">'+playGlyph()+(progress?'Reanudar':watched(item)?'Volver a ver':'Reproducir')+'</button><button class="feature-favorite" data-fav="'+esc(item.id)+'" aria-label="Favorito" aria-pressed="'+!!state[item.id]?.favorite+'">'+(state[item.id]?.favorite?'♥':'♡')+'</button></div>'+(progress?'<button class="feature-restart" data-restart="'+esc(item.id)+'">Desde el inicio</button>':'')+'</div></div><div class="feature-details movie-details"><h3>Sinopsis</h3><p>'+esc(summary||(!movieMetas.has(movieMetaKey(item))?'Buscando ficha de la película…':'Sin sinopsis disponible. Puedes buscar la ficha correcta.'))+(m?.summaryLanguage==='en'?' <small>(inglés)</small>':'')+'</p>'+(info.length?'<dl class="movie-facts">'+info.map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>':'')+'<div class="feature-attribution">'+(link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">IMDb ↗</a>':'')+(wiki?'<a href="'+esc(wiki)+'" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a>':'')+(m?.private?'<span class="feature-source">Ficha privada de Drive</span>':'<button id="movieLookupBtn" class="text-btn" type="button">'+(link?'Cambiar ficha':'Buscar ficha')+'</button>')+'<a class="feature-source" href="'+driveLink(item)+'" target="_blank" rel="noopener noreferrer">Archivo original en Drive ↗</a></div></div>';
+ return '<div class="feature-stage feature-movie'+(poster&&!backdrop?' movie-poster-only':'')+'">'+featureArt(backdrop||poster||movieArt(item),poster)+'<div class="feature-copy"><span class="feature-type">Película</span><h2>'+esc(title)+'</h2><p class="feature-meta">'+esc(facts.join(' · ')||item.format)+'</p>'+featureProgress(item)+'<div class="feature-actions"><button class="feature-play" data-play="'+esc(item.id)+'">'+playGlyph()+(progress?'Reanudar':watched(item)?'Volver a ver':'Reproducir')+'</button><button class="feature-favorite" data-fav="'+esc(item.id)+'" aria-label="Favorito" aria-pressed="'+!!state[item.id]?.favorite+'">'+(state[item.id]?.favorite?'♥':'♡')+'</button></div>'+(progress?'<button class="feature-restart" data-restart="'+esc(item.id)+'">Desde el inicio</button>':'')+'</div></div><div class="feature-details movie-details"><h3>Sinopsis</h3><p>'+esc(summary||(!movieMetas.has(movieMetaKey(item))?'Buscando ficha de la película…':'Sin sinopsis disponible. Puedes buscar la ficha correcta.'))+(m?.summaryLanguage==='en'?' <small>(inglés)</small>':'')+'</p>'+(info.length?'<dl class="movie-facts">'+info.map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>':'')+'<div class="feature-attribution">'+(link?'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">IMDb ↗</a>':'')+(wiki?'<a href="'+esc(wiki)+'" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a>':'')+(m?.private?'<span class="feature-source">Ficha privada de Drive</span>':'')+'<button id="movieLookupBtn" class="text-btn" type="button">'+(poster?'Cambiar portada y ficha':'Buscar portada y ficha')+'</button>'+'<a class="feature-source" href="'+driveLink(item)+'" target="_blank" rel="noopener noreferrer">Archivo original en Drive ↗</a></div></div>';
 }
 async function loadMovieHero(item,forceFrame=false){
  const key=previewKey(item);if(!namespace||!$('detail').open||detailId!==item.id||videoItem||pendingVideoConnection||movieHeroJob?.key===key||episodePreviewMap.has(key))return;
@@ -347,9 +348,10 @@ function showMediaDetail(item,open=true){detailId=item.id;$('detail').classList.
  const m=movieMetaFor(item),poster=safeMovieImage(m?.poster),backdrop=safeMovieImage(m?.backdrop),image=$('detailBody').querySelector?.('.feature-art img');
  if(image){const attempted=new Set(),fallback=()=>{attempted.add(image.currentSrc||image.src);const source=image.parentElement?.querySelector('source');if(source){source.remove();return;}const next=moviePosterUrls(m).find(u=>!attempted.has(u)&&u!==image.src);if(next){image.src=next;return;}const frame=movieArt(item);if(frame&&image.src!==frame){image.src=frame;image.onerror=()=>{image.remove();movieHeroBadThumbs.add(previewKey(item));void loadMovieHero(item,true);};return;}image.remove();movieHeroBadThumbs.add(previewKey(item));void loadMovieHero(item,true);};image.onerror=fallback;if(image.complete&&image.naturalWidth<2)fallback();}
  queueMovieMeta(item,'',true);
- const lookup=$('detailBody').querySelector?.('#movieLookupBtn');if(lookup)lookup.onclick=()=>{const value=prompt('Busca por título y año (ej. Título (2024)) o pega un enlace de IMDb.',(m?.originalTitle||movieTitle(item))+(m?.year?' ('+m.year+')':''));if(value?.trim()){queueMovieMeta(item,value.trim(),true);toast('Buscando la ficha…');}};
+ prepareMovieLookup(item);
+ const lookup=$('detailBody').querySelector?.('#movieLookupBtn');if(lookup)lookup.onclick=()=>openMovieLookup(item);
  if(!poster&&!backdrop&&movieMetas.has(movieMetaKey(item)))void loadMovieHero(item);return;
- }stopMovieHero();$('detailLabel').textContent='Ficha de '+SECTIONS[item.kind].toLowerCase();$('detailBody').innerHTML='<div class="detail-layout media-detail"><div>'+mediaArtwork(item)+'</div><div class="detail-desc"><span class="tag">'+esc(SECTIONS[item.kind])+'</span><span class="tag">'+esc(item.format)+'</span><h2>'+esc(item.title)+'</h2><div class="detail-actions">'+(item.kind==='movies'||item.kind==='series'?'<button class="primary" data-play="'+esc(item.id)+'">▶ Reproducir</button>':item.kind==='music'?'<button class="primary" data-music-track="'+esc(item.id)+'">▶ Reproducir</button>':'')+'<a class="outline" href="'+driveLink(item)+'" target="_blank" rel="noopener noreferrer">Abrir en Drive</a><button class="outline" data-fav="'+esc(item.id)+'">'+(state[item.id]?.favorite?'♥ Favorito':'♡ Favorito')+'</button></div><h3>Información del archivo</h3><p>'+esc(fileSize(item.size))+(item.durationMs?' · '+esc(fileDuration(item.durationMs)):'')+'</p>'+(item.description?'<h3>Descripción</h3><p>'+esc(item.description)+'</p>':'')+'<h3>Ubicación</h3><p class="detail-note">'+esc(item.folder||SECTIONS[item.kind])+' / '+esc(item.fileName)+'</p></div></div>';bindImages($('detailBody'));if(open&&!$('detail').open){rememberNavigation();$('detail').showModal();addNavigation('detail',detailId);}}
+ }resetMovieLookup();stopMovieHero();$('detailLabel').textContent='Ficha de '+SECTIONS[item.kind].toLowerCase();$('detailBody').innerHTML='<div class="detail-layout media-detail"><div>'+mediaArtwork(item)+'</div><div class="detail-desc"><span class="tag">'+esc(SECTIONS[item.kind])+'</span><span class="tag">'+esc(item.format)+'</span><h2>'+esc(item.title)+'</h2><div class="detail-actions">'+(item.kind==='movies'||item.kind==='series'?'<button class="primary" data-play="'+esc(item.id)+'">▶ Reproducir</button>':item.kind==='music'?'<button class="primary" data-music-track="'+esc(item.id)+'">▶ Reproducir</button>':'')+'<a class="outline" href="'+driveLink(item)+'" target="_blank" rel="noopener noreferrer">Abrir en Drive</a><button class="outline" data-fav="'+esc(item.id)+'">'+(state[item.id]?.favorite?'♥ Favorito':'♡ Favorito')+'</button></div><h3>Información del archivo</h3><p>'+esc(fileSize(item.size))+(item.durationMs?' · '+esc(fileDuration(item.durationMs)):'')+'</p>'+(item.description?'<h3>Descripción</h3><p>'+esc(item.description)+'</p>':'')+'<h3>Ubicación</h3><p class="detail-note">'+esc(item.folder||SECTIONS[item.kind])+' / '+esc(item.fileName)+'</p></div></div>';bindImages($('detailBody'));if(open&&!$('detail').open){rememberNavigation();$('detail').showModal();addNavigation('detail',detailId);}}
 $('mediaGrid').onclick=e=>{const f=e.target.closest('[data-fav]'),b=e.target.closest('[data-open]'),p=e.target.closest('[data-play]'),g=e.target.closest('[data-series]');const artist=e.target.closest('[data-music-artist]'),album=e.target.closest('[data-music-album]'),track=e.target.closest('[data-music-track]'),playAlbum=e.target.closest('[data-music-play-album]'),shuffleAlbum=e.target.closest('[data-music-shuffle-album]');if(artist){openMusicArtist(artist.dataset.musicArtist);return;}if(album){openMusicAlbum(album.dataset.musicAlbum);return;}if(track){playMusicTrack(track.dataset.musicTrack);return;}if(playAlbum){playMusicAlbum(playAlbum.dataset.musicPlayAlbum);return;}if(shuffleAlbum){playMusicAlbum(shuffleAlbum.dataset.musicShuffleAlbum,true);return;}if(e.target.closest('[data-music-back]')){backMusic();return;}if(g){openSeries(g.dataset.series);return;}if(f)toggleFav(f.dataset.fav);else if(p)openVideo(p.dataset.play);else if(b)showDetail(b.dataset.open)};
 function selectMovieFolder(path){mediaGroup=path;mediaLimit=48;render();}
 $('mediaGroup').onchange=e=>selectMovieFolder(e.target.value);$('mediaSubgroup').onchange=e=>selectMovieFolder(e.target.value);$('mediaSort').onchange=e=>{mediaSort=e.target.value;render()};$('mediaFavorites').onchange=e=>{mediaOnlyFavorites=e.target.checked;mediaOnlyWatching=false;mediaLimit=48;render()};$('mediaReset').onclick=()=>applyContextFilter('all');$('mediaMoreBtn').onclick=()=>{mediaLimit+=48;render()};
@@ -377,7 +379,7 @@ function render(){
 function needsMeta(b){const m=meta.get(b.id);return !m||(!m.description&&!m.coverBlob&&!m.cover&&Date.now()-(m.checkedAt||0)>86400000)}
 function saveState(){if(namespace)cacheWrite(namespace+'preferences',state)}
 function toggleFav(id){if(!byId.has(id)&&!mediaById.has(id))return;state[id]={...state[id],favorite:!state[id]?.favorite};saveState();render();if(detailId===id&&$('detail').open)showDetail(id,false)}
-function showDetail(id,open=true){const b=byId.get(id);if(!b){if(mediaById.has(id))showMediaDetail(mediaById.get(id),open);return}stopMovieHero();$('detail').classList.remove('film-detail');detailId=id;$('detailLabel').textContent='Ficha del libro';const m=mFor(b);$('detailBody').innerHTML='<div class="detail-layout"><div>'+cover(b)+'<p class="detail-note">'+(m.coverBlob?'Portada extraída del archivo.':m.cover?'Portada de referencia bibliográfica.':'Portada provisional.')+'</p></div><div class="detail-desc"><span class="tag">'+esc(b.category)+'</span><span class="tag">'+esc(b.format)+'</span><h2>'+esc(b.title)+'</h2><div class="detail-author">'+esc(b.author)+'</div><div class="detail-actions"><button class="primary" data-preview="'+esc(id)+'">'+(b.format==='PDF'?'Vista previa · 4 páginas':'Ficha EPUB')+'</button><a class="outline" href="'+driveLink(b)+'" target="_blank" rel="noopener noreferrer">Abrir en Drive</a><button class="outline" data-fav="'+esc(id)+'">'+(state[id]?.favorite?'♥ Favorito':'♡ Favorito')+'</button><select id="readStatus" aria-label="Estado de lectura"><option value="">Por leer</option><option value="reading">En lectura</option><option value="done">Leído</option></select></div><h3>Descripción</h3><p>'+esc(m.description||'Sinopsis no disponible todavía. La búsqueda continúa al completar la ficha.')+'</p><button class="text-btn" data-enrich="'+esc(id)+'">Buscar portada y descripción nuevamente</button><h3>Archivo de origen</h3><p class="detail-note">'+esc(b.fileName)+'<br>'+esc(b.folder)+'</p></div></div>';
+function showDetail(id,open=true){const b=byId.get(id);if(!b){if(mediaById.has(id))showMediaDetail(mediaById.get(id),open);return}resetMovieLookup();stopMovieHero();$('detail').classList.remove('film-detail');detailId=id;$('detailLabel').textContent='Ficha del libro';const m=mFor(b);$('detailBody').innerHTML='<div class="detail-layout"><div>'+cover(b)+'<p class="detail-note">'+(m.coverBlob?'Portada extraída del archivo.':m.cover?'Portada de referencia bibliográfica.':'Portada provisional.')+'</p></div><div class="detail-desc"><span class="tag">'+esc(b.category)+'</span><span class="tag">'+esc(b.format)+'</span><h2>'+esc(b.title)+'</h2><div class="detail-author">'+esc(b.author)+'</div><div class="detail-actions"><button class="primary" data-preview="'+esc(id)+'">'+(b.format==='PDF'?'Vista previa · 4 páginas':'Ficha EPUB')+'</button><a class="outline" href="'+driveLink(b)+'" target="_blank" rel="noopener noreferrer">Abrir en Drive</a><button class="outline" data-fav="'+esc(id)+'">'+(state[id]?.favorite?'♥ Favorito':'♡ Favorito')+'</button><select id="readStatus" aria-label="Estado de lectura"><option value="">Por leer</option><option value="reading">En lectura</option><option value="done">Leído</option></select></div><h3>Descripción</h3><p>'+esc(m.description||'Sinopsis no disponible todavía. La búsqueda continúa al completar la ficha.')+'</p><button class="text-btn" data-enrich="'+esc(id)+'">Buscar portada y descripción nuevamente</button><h3>Archivo de origen</h3><p class="detail-note">'+esc(b.fileName)+'<br>'+esc(b.folder)+'</p></div></div>';
  $('readStatus').value=state[id]?.status||'';$('readStatus').onchange=e=>{state[id]={...state[id],status:e.target.value};saveState();render()};bindImages($('detailBody'));if(open&&!$('detail').open){rememberNavigation();$('detail').showModal();addNavigation('detail',detailId);}if(connected()&&needsMeta(b)){pending.add(id);runQueue()}
 }
 async function pdfLib(){if(!pdfModulePromise)pdfModulePromise=import('./vendor/pdf.min.mjs').then(p=>{p.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.min.mjs',location.href).href;return p});return pdfModulePromise}
@@ -465,12 +467,12 @@ $('manageRemember').onchange=async e=>{remembered=e.target.checked;if(remembered
 $('switchAccountBtn').onclick=()=>{ $('manage').close();disconnect('Conecta otra cuenta de Google.',true);requestConnection({switchAccount:true});};
 $('clearCacheBtn').onclick=async()=>{if(namespace){await cacheClear(namespace+'book:');await cacheClear(namespace+'episode-preview:');await cacheClear(namespace+'series-meta:');await cacheClear(namespace+'movie-meta:');await cacheClear(namespace+'music-tag:');await cacheClear(namespace+'music-cover:');musicUI?.reset({stop:false});revokeCovers();clearEpisodePreviews();clearSeriesMeta();clearMovieMeta();stopResumeArt(true);render();toast('Caché de fichas eliminada.')}};$('disconnectBtn').onclick=()=>disconnect('Sesión cerrada y copia recordada eliminada.',true);
 function movieMetaKey(item){return namespace+'movie-meta:v2:'+item.id+':'+movieIdentity(item.fileName||item.title).name+':'+(movieIdentity(item.fileName||item.title).year||'');}
-function movieMetaFor(item){return localMovieMetadata(item.movieOverride)||movieMetas.get(movieMetaKey(item))||null;}
+function movieMetaFor(item){const cached=movieMetas.get(movieMetaKey(item));return cached?.manual?cached:localMovieMetadata(item.movieOverride)||cached||null;}
 function movieTitle(item){return movieMetaFor(item)?.title||movieIdentity(item.fileName||item.title).name||item.title;}
 function movieFacts(item){const m=movieMetaFor(item);return [m?.year||movieIdentity(item.fileName||item.title).year,m?.runtime?m.runtime+' min':fileDuration(item.durationMs),...(m?.genres||[])].filter(Boolean);}
-function clearMovieMeta(){movieMetaGeneration++;movieMetaAbort?.abort();movieMetaQueue.clear();movieMetas.clear();movieMetaActive='';}
+function clearMovieMeta(){resetMovieLookup();movieMetaGeneration++;movieMetaAbort?.abort();movieMetaQueue.clear();movieMetas.clear();movieMetaActive='';}
 function queueMovieMeta(item,override='',priority=false){
- if(!namespace||item?.kind!=='movies'||localMovieMetadata(item.movieOverride))return;
+ if(!namespace||item?.kind!=='movies')return;
  const key=movieMetaKey(item);
  if(!override&&(movieMetas.has(key)||movieMetaActive===key))return;
  if(override||priority||!movieMetaQueue.has(key)){const job={item,override};movieMetaQueue.delete(key);if(priority)movieMetaQueue=new Map([[key,job],...movieMetaQueue]);else movieMetaQueue.set(key,job);}
@@ -484,12 +486,14 @@ async function runMovieMeta(){
   movieMetaActive=key;const live=()=>generation===movieMetaGeneration&&stamp===epoch&&mediaById.has(item.id)&&movieMetaKey(mediaById.get(item.id))===key;
   const cached=remembered&&!override?await cacheRead(key):null;
   if(!live()){movieMetaActive='';continue;}
+  if(movieMetas.get(key)?.manual){movieMetaActive='';continue;}
   if(cached&&safeMovieLink(cached.link))movieMetas.set(key,cached);
+  else if(localMovieMetadata(item.movieOverride))movieMetas.set(key,null);
   else{
    const ctrl=new AbortController();movieMetaAbort=ctrl;let result=null;
    try{result=await fetchMovieMetadata(item.fileName||item.title,{override,signal:ctrl.signal});}catch{}
    if(movieMetaAbort===ctrl)movieMetaAbort=null;
-   if(!live()||ctrl.signal.aborted){movieMetaActive='';continue;}
+   if(!live()||ctrl.signal.aborted||movieMetas.get(key)?.manual){movieMetaActive='';continue;}
    if(result){movieMetas.set(key,result);if(remembered)void cacheWrite(key,result);}
    else if(!movieMetas.has(key))movieMetas.set(key,null);
    if(override&&!result)toast('No encontramos una coincidencia única. Prueba con el título y año o el enlace IMDb.');
@@ -501,6 +505,67 @@ async function runMovieMeta(){
   }
  }}finally{movieMetaActive='';movieMetaRunning=false;if(movieMetaQueue.size&&namespace)void runMovieMeta();}
 }
+function resetMovieLookup(){
+ movieLookupSession?.ctrl?.abort();movieLookupSession=null;
+ $('movieLookupPanel').hidden=true;$('movieLookupResults').replaceChildren();$('movieLookupStatus').textContent='';$('movieLookupSubmit').disabled=false;
+}
+function prepareMovieLookup(item){
+ const key=movieMetaKey(item);
+ if(movieLookupSession?.key===key&&movieLookupSession.stamp===epoch)return;
+ resetMovieLookup();movieLookupSession={itemId:item.id,key,stamp:epoch,candidates:[],ctrl:null};
+ const metadata=movieMetaFor(item),identity=movieIdentity(item.fileName||item.title);
+ $('movieLookupInput').value=(metadata?.originalTitle||identity.name||item.title)+((metadata?.year||identity.year)?' ('+(metadata?.year||identity.year)+')':'');
+ $('movieLookupStatus').textContent='Busca el título y elige la película correcta.';
+ $('movieLookupPanel').hidden=!!safeMovieImage(metadata?.poster);
+}
+function openMovieLookup(item){
+ prepareMovieLookup(item);$('movieLookupPanel').hidden=false;
+ $('movieLookupPanel').scrollIntoView?.({behavior:'smooth',block:'start'});
+ $('movieLookupInput').focus?.({preventScroll:true});
+}
+function liveMovieLookup(session,ctrl){
+ const item=mediaById.get(session?.itemId);
+ return !!(session&&movieLookupSession===session&&session.stamp===epoch&&$('detail').open&&detailId===session.itemId&&item&&movieMetaKey(item)===session.key&&(!ctrl||session.ctrl===ctrl&&!ctrl.signal.aborted));
+}
+function movieLookupStatus(message){$('movieLookupStatus').textContent=message;}
+function clearMovieLookupResults(session){session.candidates=[];$('movieLookupResults').replaceChildren();}
+$('movieLookupClose').onclick=()=>{const session=movieLookupSession;if(session){session.ctrl?.abort();session.ctrl=null;clearMovieLookupResults(session);movieLookupStatus('Busca el título y elige la película correcta.');}$('movieLookupPanel').hidden=true;$('movieLookupSubmit').disabled=false;};
+$('movieLookupInput').oninput=()=>{
+ const session=movieLookupSession;if(!session)return;session.ctrl?.abort();session.ctrl=null;clearMovieLookupResults(session);$('movieLookupSubmit').disabled=false;movieLookupStatus('Busca el título y elige la película correcta.');
+};
+$('movieLookupForm').onsubmit=async event=>{
+ event.preventDefault();const session=movieLookupSession,value=$('movieLookupInput').value.trim();
+ if(!liveMovieLookup(session)||!value)return;
+ $('movieLookupInput').blur?.();session.ctrl?.abort();const ctrl=new AbortController();session.ctrl=ctrl;clearMovieLookupResults(session);$('movieLookupSubmit').disabled=true;movieLookupStatus('Buscando películas…');
+ try{
+  const found=await searchMovieCandidates(value,{signal:ctrl.signal});
+  if(!liveMovieLookup(session,ctrl))return;
+  session.candidates=found;
+  if(!found.length){movieLookupStatus('No encontramos resultados. Prueba otro título, sin número, con el año o con un enlace de IMDb.');return;}
+  movieLookupStatus('Selecciona la película correcta.');
+  $('movieLookupResults').innerHTML=found.map(m=>'<button class="movie-lookup-result" type="button" data-movie-candidate="'+esc(m.id)+'"><span class="movie-lookup-art">'+(safeMovieImage(m.poster)?'<img src="'+esc(m.poster)+'" data-poster-alternates="'+esc(JSON.stringify(m.posterAlternates||[]))+'" alt="" loading="lazy" referrerpolicy="no-referrer">':'')+'</span><span class="movie-lookup-copy"><strong>'+esc(m.title)+'</strong><small>'+esc(m.year||'Año no disponible')+'</small></span><span class="movie-lookup-pick">Elegir</span></button>').join('');
+  bindImages($('movieLookupResults'));
+ }catch{if(liveMovieLookup(session,ctrl))movieLookupStatus('No se pudo completar la búsqueda. Inténtalo de nuevo.');}
+ finally{if(liveMovieLookup(session,ctrl)){$('movieLookupSubmit').disabled=false;session.ctrl=null;}}
+};
+$('movieLookupResults').onclick=async event=>{
+ const choice=event.target.closest('[data-movie-candidate]'),session=movieLookupSession;
+ if(!choice||!liveMovieLookup(session))return;
+ const candidate=session.candidates.find(m=>m.id===choice.dataset.movieCandidate);if(!candidate)return;
+ session.ctrl?.abort();const ctrl=new AbortController();session.ctrl=ctrl;movieLookupStatus('Cargando la ficha seleccionada…');$('movieLookupSubmit').disabled=true;
+ try{
+  const metadata=await selectMovieCandidate(candidate,{signal:ctrl.signal});
+  if(!liveMovieLookup(session,ctrl))return;
+  if(!metadata){movieLookupStatus('No se pudo cargar la ficha. Elige otra película o vuelve a buscar.');return;}
+  const item=mediaById.get(session.itemId),manual={...metadata,manual:true};
+  movieMetas.set(session.key,manual);movieMetaQueue.delete(session.key);if(movieMetaActive===session.key)movieMetaAbort?.abort();
+  if(remembered)void cacheWrite(session.key,manual);
+  clearMovieLookupResults(session);$('movieLookupInput').value=(manual.originalTitle||manual.title)+(manual.year?' ('+manual.year+')':'');
+  movieLookupStatus('Ficha actualizada.');$('movieLookupPanel').hidden=true;toast('Portada y ficha actualizadas.');
+  stopMovieHero();render();if($('detail').open&&detailId===item.id)showMediaDetail(item,false);
+ }catch{if(liveMovieLookup(session,ctrl))movieLookupStatus('No se pudo cargar la ficha. Inténtalo de nuevo.');}
+ finally{if(liveMovieLookup(session,ctrl)){$('movieLookupSubmit').disabled=false;session.ctrl=null;}}
+};
 function moviePoster(item){
  const m=movieMetaFor(item),urls=moviePosterUrls(m),url=urls[0],[bg,fg]=palette(item.id),title=movieTitle(item);
  return '<div class="show-poster movie-poster" style="--poster-bg:'+esc(bg)+';--poster-fg:'+esc(fg)+'"><span class="show-poster-fallback"><span aria-hidden="true">🎬</span><strong>'+esc(title)+'</strong></span>'+(url?'<img src="'+esc(url)+'" data-poster-alternates="'+esc(JSON.stringify(urls.slice(1)))+'" alt="Portada de '+esc(title)+'" loading="lazy" decoding="async" referrerpolicy="no-referrer">':'')+'</div>';
@@ -819,7 +884,7 @@ $('videoFullscreen').onclick=async()=>{const d=$('videoPlayer');if(!videoOpen())
  catch{showVideoStatus('Vista ampliada activa. Gira el dispositivo para ver en horizontal.');}};
 document.addEventListener('fullscreenchange',()=>{const full=document.fullscreenElement===$('videoPlayer');$('videoFullscreen').textContent=full?'↙':'⛶';$('videoFullscreen').setAttribute('aria-label',full?'Salir de pantalla completa':'Pantalla completa');if(!full)unlockVideoOrientation();if(videoOpen())showVideoChrome();});
 document.addEventListener('keydown',e=>{if(!videoOpen())return;if(!$('videoIntro').hidden){if(e.key==='Escape'&&!document.fullscreenElement){e.preventDefault();backToCatalog();}return;}if(e.key==='Escape'){if(!$('videoSettingsPanel').hidden){e.preventDefault();toggleVideoSettings(false);}else if(!$('videoEpisodesPanel').hidden){e.preventDefault();toggleEpisodePanel(false);}else if(!document.fullscreenElement){e.preventDefault();backToCatalog();}return;}if(e.key==='Tab'){showVideoChrome();return;}if(['INPUT','SELECT','BUTTON','A'].includes(e.target?.tagName))return;if(e.code==='Space'){e.preventDefault();toggleVideoPlay();}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();if(videoEngine)void videoEngine.seek(videoEngine.position+(e.key==='ArrowLeft'?-10:10));showVideoChrome();}else if(e.key.toLowerCase()==='f')$('videoFullscreen').click();});
-document.querySelectorAll('[data-close]').forEach(b=>b.onclick=navBack);for(const id of ['detail','reader','manage'])$(id).addEventListener('cancel',e=>{e.preventDefault();navBack()});$('detail').addEventListener('close',()=>{if(!$('detail').open){stopMovieHero();detailId=null;}});$('reader').addEventListener('close',()=>{if(!$('reader').open)cancelPreview()});
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=navBack);for(const id of ['detail','reader','manage'])$(id).addEventListener('cancel',e=>{e.preventDefault();navBack()});$('detail').addEventListener('close',()=>{if(!$('detail').open){resetMovieLookup();stopMovieHero();detailId=null;}});$('reader').addEventListener('close',()=>{if(!$('reader').open)cancelPreview()});
 function scheduledSync(){if(token&&!tokenValid()){expireConnection('');return;}if(connected()&&!authBusy&&!document.hidden&&!videoItem&&!pendingVideoConnection&&!musicUI?.player.snapshot().loading){if(Date.now()-lastSync>=SYNC_INTERVAL)refreshCatalog();runQueue();}}
 document.addEventListener('visibilitychange',()=>{screenKeeper.refresh();if(!document.hidden){scheduledSync();if(section==='series'&&!homeScreen&&!query.trim()&&!videoItem)observeEpisodePreviews();}else{stopEpisodePreviews();if(videoOpen()){videoInterrupted=true;finishVideoIntro?.();}if(videoEngine?.playing){videoEngine.pause();saveVideoProgress(true);}}});setInterval(scheduledSync,30000);
 window.addEventListener('pagehide',()=>screenKeeper.setActive(false));

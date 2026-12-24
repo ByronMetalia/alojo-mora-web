@@ -438,3 +438,24 @@ img,svg{-webkit-user-drag:none}
 @media(max-width:600px){
  .media-toolbar #mediaSubgroupLabel{order:3;flex:1 0 100%;max-width:100%}
 }
+
+
+/* Manual movie identification: independent from the asynchronously refreshed hero. */
+.movie-lookup-panel{color:#f5efff;background:#201831;margin:0;padding:20px 24px calc(24px + env(safe-area-inset-bottom));border-top:1px solid #ffffff20;scroll-margin-top:68px}
+.movie-lookup-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.movie-lookup-heading h3{font-size:18px;margin:0;color:inherit}
+.movie-lookup-heading .icon-btn{color:white;background:#ffffff12;border-color:#ffffff26}
+.movie-lookup-form{display:flex;gap:8px;align-items:stretch}
+.movie-lookup-form input{flex:1;min-width:0;background:#302541;border:1px solid #ffffff35;border-radius:12px;padding:12px;color:#fff;font-size:16px;user-select:text;-webkit-user-select:text}
+.movie-lookup-form input::placeholder{color:#bcb2cc}
+.movie-lookup-form .primary{flex:none;padding-inline:14px;background:#7755e4;color:white}
+#movieLookupStatus{color:#c6bdd6;font-size:13px;margin:14px 0 12px;min-height:20px}
+.movie-lookup-results{display:grid;gap:8px}
+.movie-lookup-result{display:flex;width:100%;align-items:center;gap:12px;text-align:left;padding:9px;border-radius:12px;border:1px solid #ffffff20;background:#ffffff08;color:white;min-width:0}
+.movie-lookup-result:hover,.movie-lookup-result:focus-visible{background:#ffffff16;border-color:#aa92ff}
+.movie-lookup-art{flex:none;width:50px;aspect-ratio:2/3;border-radius:7px;overflow:hidden;background:#51436d}
+.movie-lookup-art img{display:block;width:100%;height:100%;object-fit:cover}
+.movie-lookup-copy{display:grid;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}
+.movie-lookup-copy small{color:#c6bdd6;font-size:12px}
+.movie-lookup-pick{font-size:12px;color:#c8b8ff;font-weight:650;flex:none}
+@media(max-width:600px){.movie-lookup-panel{padding-inline:18px}}

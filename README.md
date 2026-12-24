@@ -50,3 +50,6 @@ Para producciones independientes sin ficha automática, una carpeta de Película
 
 ### Colecciones de películas
 Organiza secuelas y sagas en subcarpetas de Películas. El selector Colección muestra únicamente las carpetas principales. Cuando se elige una colección, aparece Subcarpeta con un solo nivel a la vez: se puede bajar a sus hijos, volver a la carpeta padre o cambiar de colección sin desplegar todas las sagas. El menú lateral sigue la misma jerarquía; los contadores incluyen todos los descendientes. Las películas sueltas siguen accesibles en Todas o Sin carpeta. Cada vídeo conserva su ficha y reproducción individual por ID. Los archivos opcionales `alojo-peliculas.json` deben estar en la misma carpeta que los vídeos a los que corresponden.
+
+### Búsqueda manual de portada
+En una ficha de película, Buscar portada y ficha (o Cambiar portada y ficha) abre un buscador con resultados, portadas y años. Los títulos aproximados como una franquicia seguida de un número buscan también el nombre de la franquicia. Solo se aplica la ficha elegida explícitamente; una búsqueda fallida no reemplaza una ficha existente. La elección se conserva en el dispositivo recordado, incluso si la ficha automática o privada era diferente; no renombra ni escribe el archivo de Drive. El título del archivo sigue usándose para reproducción y autorización.

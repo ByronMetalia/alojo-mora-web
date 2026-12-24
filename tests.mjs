@@ -556,3 +556,23 @@ test('collection cascade shows one branch, supports leaf siblings, parent and st
  nav=movieFolderNavigation(items,'Sin carpeta');assert.equal(nav.root.label,'Sin carpeta');assert.deepEqual(nav.children,[]);
  nav=movieFolderNavigation(items,'Eliminada / Nada');assert.equal(nav.selected,null);assert.deepEqual(nav.children,[]);
 });
+
+import {searchMovieCandidates,selectMovieCandidate} from './movie-metadata.js';
+test('manual movie lookup finds numbered sequels without weakening automatic matching',async()=>{
+ const movies=[{id:'tt1000001',type:'movie',name:'Example Hero',releaseInfo:'2018',poster:'https://image.tmdb.org/t/p/w500/first.jpg'},{id:'tt1000002',type:'movie',name:'Example Hero: The Return',releaseInfo:'2021',poster:'https://image.tmdb.org/t/p/w500/second.jpg'},{id:'tt1000003',type:'movie',name:'Example Hero: The Finale',releaseInfo:'2024',poster:'https://image.tmdb.org/t/p/w500/third.jpg'}],calls=[];
+ const fetcher=async(raw,opts)=>{
+  assert.equal(opts.credentials,'omit');assert.equal(opts.headers,undefined);const u=new URL(raw);calls.push(decodeURIComponent(u.pathname));
+  if(u.pathname.includes('/catalog/'))return movieJSON({metas:decodeURIComponent(u.pathname).endsWith('search=Example Hero.json')?[...movies,{id:'tt1000004',type:'series',name:'Example Hero series',releaseInfo:'2021'}]:[]});
+  if(u.pathname.includes('/meta/'))return movieJSON({meta:{...movies[1],description:'Correct sequel synopsis',runtime:'100 min'}});
+  return movieJSON({});
+ };
+ const options=await searchMovieCandidates('Example Hero 2 (2021)',{fetcher});
+ assert.equal(options.length,3);assert.equal(options[0].id,'tt1000002');assert.equal(options[0].poster,movies[1].poster);
+ assert(calls.includes('/catalog/movie/top/search=Example Hero 2.json'));assert(calls.includes('/catalog/movie/top/search=Example Hero.json'));
+ assert.equal(await fetchMovieMetadata('Example Hero 2 (2021).mp4',{fetcher}),null,'automatic matches are still strict');
+ const chosen=await selectMovieCandidate(options[0],{fetcher});assert.equal(chosen.title,movies[1].name);assert.equal(chosen.summary,'Correct sequel synopsis');assert.equal(chosen.runtime,100);
+ const explicit=await searchMovieCandidates('https://www.imdb.com/title/tt1000002/',{fetcher});assert.equal(explicit.length,1);assert.equal(explicit[0].id,'tt1000002');
+ const before=calls.length;assert.deepEqual(await searchMovieCandidates('https://drive.google.com/file/d/PRIVATE_ID_1234',{fetcher}),[]);assert.equal(calls.length,before);
+ const withoutDetails=await selectMovieCandidate(options[0],{fetcher:async()=>movieJSON({})});assert.equal(withoutDetails.title,movies[1].name);assert.equal(withoutDetails.poster,movies[1].poster);
+ const ctrl=new AbortController();ctrl.abort();assert.equal(await selectMovieCandidate(options[0],{fetcher,signal:ctrl.signal}),null);
+});
