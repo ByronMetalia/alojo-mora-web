@@ -567,7 +567,7 @@ test('manual movie lookup finds numbered sequels without weakening automatic mat
   return movieJSON({});
  };
  const options=await searchMovieCandidates('Example Hero 2 (2021)',{fetcher});
- assert.equal(options.length,3);assert.equal(options[0].id,'tt1000002');assert.equal(options[0].poster,movies[1].poster);
+ assert.equal(options.length,1);assert.equal(options[0].id,'tt1000002');assert.equal(options[0].poster,movies[1].poster);
  assert(calls.includes('/catalog/movie/top/search=Example Hero 2.json'));assert(calls.includes('/catalog/movie/top/search=Example Hero.json'));
  assert.equal(await fetchMovieMetadata('Example Hero 2 (2021).mp4',{fetcher}),null,'automatic matches are still strict');
  const chosen=await selectMovieCandidate(options[0],{fetcher});assert.equal(chosen.title,movies[1].name);assert.equal(chosen.summary,'Correct sequel synopsis');assert.equal(chosen.runtime,100);
@@ -575,4 +575,48 @@ test('manual movie lookup finds numbered sequels without weakening automatic mat
  const before=calls.length;assert.deepEqual(await searchMovieCandidates('https://drive.google.com/file/d/PRIVATE_ID_1234',{fetcher}),[]);assert.equal(calls.length,before);
  const withoutDetails=await selectMovieCandidate(options[0],{fetcher:async()=>movieJSON({})});assert.equal(withoutDetails.title,movies[1].name);assert.equal(withoutDetails.poster,movies[1].poster);
  const ctrl=new AbortController();ctrl.abort();assert.equal(await selectMovieCandidate(options[0],{fetcher,signal:ctrl.signal}),null);
+});
+
+
+import {tmdbMovieId} from './movie-metadata.js';
+test('manual search checks independent sources even when Cinemeta finds a homonym from the wrong year',async()=>{
+ const old={id:'tt1000011',type:'movie',name:'Night Spy',releaseInfo:'1977',poster:'https://image.tmdb.org/t/p/w500/old.jpg'};
+ const imdb='tt1000012',poster='https://upload.wikimedia.org/wikipedia/en/1/12/new-poster.jpg',claim=v=>[{mainsnak:{datavalue:{value:v}}}],entity={id:'Q412',claims:{P345:claim(imdb),P4947:claim('123456'),P31:claim({id:'Q11424'}),P577:claim({time:'+2021-07-01T00:00:00Z'})},labels:{en:{value:'Night Spy'},es:{value:'Espía nocturna'}},descriptions:{en:{value:'2021 film'}}};
+ const calls=[];
+ const fetcher=async(raw,opts)=>{
+  assert.equal(opts.credentials,'omit');assert.equal(opts.headers,undefined);const u=new URL(raw);calls.push(u);
+  if(u.pathname.includes('/catalog/'))return movieJSON({metas:[old]});
+  if(u.hostname==='www.wikidata.org'&&u.searchParams.get('action')==='wbgetentities')return movieJSON({entities:{Q412:entity}});
+  if(u.hostname==='www.wikidata.org'&&u.searchParams.get('action')==='wbsearchentities')return movieJSON({search:[{id:'Q412'}]});
+  if(u.hostname==='en.wikipedia.org'&&u.searchParams.get('list')==='search')return movieJSON({query:{search:[{pageid:412}]}});
+  if(u.hostname==='en.wikipedia.org'&&u.searchParams.has('exintro'))return movieJSON({query:{pages:{412:{pageid:412,title:'Night Spy (2021 film)',pageprops:{wikibase_item:'Q412'},extract:'Example synopsis.',thumbnail:{source:poster}}}}});
+  if(u.pathname.includes('/meta/'))return movieJSON({meta:{id:imdb,type:'movie',name:'Night Spy',releaseInfo:'2022',runtime:'120 min',description:'New synopsis.'}});
+  return movieJSON({});
+ };
+ for(const query of ['The Night Spy (2021)','La Espía nocturna 2021']){
+  const results=await searchMovieCandidates(query,{fetcher});
+  assert.equal(results.length,1);assert.equal(results[0].id,imdb);assert.equal(results[0].year,2021);assert.equal(results[0].poster,poster);assert(results[0].sources.includes('Wikidata'));
+  const selected=await selectMovieCandidate(results[0],{fetcher});
+  assert.equal(selected.year,2021,'a later release year from detail provider must not overwrite the chosen year');assert.equal(selected.runtime,120);assert.equal(selected.poster,poster);assert.equal(selected.tmdbId,'123456');
+ }
+ assert(calls.some(u=>u.hostname==='es.wikipedia.org'));assert(calls.some(u=>u.hostname==='en.wikipedia.org'));assert(calls.some(u=>u.searchParams.get('language')==='es'));
+ assert.deepEqual(await searchMovieCandidates('Night Spy (1999)',{fetcher}),[]);
+});
+test('TMDB link and IMDb ID resolve by Wikidata exact external identifiers, even when Cinemeta is unavailable',async()=>{
+ const id='tt2233445',tmdb='543210',poster='https://upload.wikimedia.org/wikipedia/en/a/a1/sample-poster.jpg',claim=v=>[{mainsnak:{datavalue:{value:v}}}];
+ const entity={id:'Q77',claims:{P345:claim(id),P4947:claim(tmdb),P31:claim({id:'Q11424'}),P577:claim({time:'+2021-06-01T00:00:00Z'})},labels:{es:{value:'Película de ejemplo'},en:{value:'Example Movie'}},sitelinks:{enwiki:{title:'Example Movie (2021 film)'}}};
+ const calls=[];
+ const fetcher=async(raw,opts)=>{const u=new URL(raw);calls.push(u);assert.equal(opts.credentials,'omit');assert.equal(opts.headers,undefined);
+  if(u.hostname==='www.wikidata.org'&&u.searchParams.get('list')==='search')return movieJSON({query:{search:[{title:'Q77'}]}});
+  if(u.hostname==='www.wikidata.org'&&u.searchParams.get('action')==='wbgetentities')return movieJSON({entities:{Q77:entity}});
+  if(u.hostname==='en.wikipedia.org'&&u.searchParams.has('titles'))return movieJSON({query:{pages:{77:{pageid:77,title:'Example Movie (2021 film)',pageprops:{wikibase_item:'Q77'},extract:'Example movie introduction.',thumbnail:{source:poster}}}}});
+  return movieJSON({});
+ };
+ for(const input of ['https://www.themoviedb.org/movie/543210-example-movie?language=es-MX','tmdb:543210',id]){
+  const found=await searchMovieCandidates(input,{fetcher});assert.equal(found.length,1);assert.equal(found[0].id,id);assert.equal(found[0].tmdbId,tmdb);assert.equal(found[0].year,2021);assert.equal(found[0].poster,poster);assert.equal(found[0].summary,'Example movie introduction.');
+ }
+ assert(calls.some(u=>u.searchParams.get('srsearch')==='haswbstatement:P4947=543210'));assert(calls.some(u=>u.searchParams.get('srsearch')==='haswbstatement:P345='+id));
+ const before=calls.length;assert.deepEqual(await searchMovieCandidates('https://evil.test/movie/543210',{fetcher}),[]);assert.equal(calls.length,before);
+ assert.equal(tmdbMovieId('https://www.themoviedb.org/tv/543210'),'');assert.equal(tmdbMovieId('https://www.themoviedb.org.evil.test/movie/543210'),'');
+ assert.deepEqual(await searchMovieCandidates('tmdb:111111',{fetcher}),[],'must verify the actual external ID in the entity, not simply trust a search hit');
 });

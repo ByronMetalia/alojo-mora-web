@@ -459,3 +459,5 @@ img,svg{-webkit-user-drag:none}
 .movie-lookup-copy small{color:#c6bdd6;font-size:12px}
 .movie-lookup-pick{font-size:12px;color:#c8b8ff;font-weight:650;flex:none}
 @media(max-width:600px){.movie-lookup-panel{padding-inline:18px}}
+
+.movie-lookup-sources{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:#bcb2cc;margin-top:12px}.movie-lookup-sources a{color:#d1bfff;font-weight:650;text-decoration:underline;text-underline-offset:3px}
