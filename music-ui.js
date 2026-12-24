@@ -4,7 +4,7 @@ import {musicKey,musicGroups,readMusicTags,fetchMusicBlob,createMusicPlayer,open
 const $=id=>document.getElementById(id), seconds=s=>{const n=Math.max(0,Math.floor(Number(s)||0));return (n>=3600?Math.floor(n/3600)+':':'')+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(n%60).padStart(2,'0');};
 const plural=(n,s,p)=>n+' '+(n===1?s:p);
 export function createMusicUI(host){
- let tags=new Map(),tagArt=new Map(),folderArt=new Map(),cacheChecked=new Set(),coverChecked=new Set(),tagTried=new Set(),coverTried=new Set(),jobs=new Map(),running=null,timer=null,generation=0,queueSignature='',sessionSignature='',revision=0,indexRevision=-1,indexItems=null,indexValue=null,lastLoading=false,queueCurrent='';
+ let tags=new Map(),sharedKeys=new Set(),tagArt=new Map(),folderArt=new Map(),cacheChecked=new Set(),coverChecked=new Set(),tagTried=new Set(),coverTried=new Set(),jobs=new Map(),running=null,timer=null,generation=0,queueSignature='',sessionSignature='',revision=0,indexRevision=-1,indexItems=null,indexValue=null,lastLoading=false,queueCurrent='';
  const index=()=>{const items=host.items();if(indexItems!==items||indexRevision!==revision){indexItems=items;indexRevision=revision;indexValue=musicGroups(items,item=>tags.get(musicKey(item)));}return indexValue;};
  const coverKey=c=>c.id+':'+(c.modifiedTime||'');
  const artUrl=(a,track=null)=>track&&tagArt.get(musicKey(track.item))||a?.tracks.map(t=>tagArt.get(musicKey(t.item))).find(Boolean)||a?.cover&&folderArt.get(coverKey(a.cover))||'';
@@ -12,10 +12,10 @@ export function createMusicUI(host){
  const albumArt=a=>art(artUrl(a));
  function trackArt(t){return art(artUrl(index().albums.get(t.albumKey),t));}
  function installArt(map,key,blob){if(!(blob instanceof Blob)||!blob.size||!/^image\/(jpeg|png|webp|gif)$/i.test(blob.type)||blob.size>8*1024*1024||map.has(key))return;map.set(key,URL.createObjectURL(blob));}
- function rememberTags(item,data,session){if(!data||typeof data!=='object'||!host.same(session))return;const key=musicKey(item);tags.set(key,data);revision++;cacheChecked.add(key);installArt(tagArt,key,data.picture);if(session.remembered)void host.cacheWrite(session.namespace+'music-tag:'+key,data);}
+ function rememberTags(item,data,session,persist=true){if(!data||typeof data!=='object'||!host.same(session))return;const key=musicKey(item);if(!persist)sharedKeys.add(key);else sharedKeys.delete(key);tags.set(key,data);revision++;cacheChecked.add(key);installArt(tagArt,key,data.picture);if(persist&&session.remembered)void host.cacheWrite(session.namespace+'music-tag:'+key,data);}
  function notify(){if(timer)return;const stamp=generation;timer=setTimeout(()=>{timer=null;if(stamp!==generation)return;if(host.viewActive())host.refresh();updatePlayer(player.snapshot());},80);}
  function stopMetadata(){jobs.clear();running?.ctrl.abort();player.cancelPrime();}
- function reset({stop=true}={}){generation++;stopMetadata();running=null;clearTimeout(timer);timer=null;for(const map of [tagArt,folderArt]){for(const url of map.values())URL.revokeObjectURL(url);map.clear();}tags.clear();revision++;indexItems=null;indexValue=null;cacheChecked.clear();coverChecked.clear();tagTried.clear();coverTried.clear();if(stop)player.stop();}
+ function reset({stop=true}={}){generation++;stopMetadata();running=null;clearTimeout(timer);timer=null;for(const map of [tagArt,folderArt]){for(const url of map.values())URL.revokeObjectURL(url);map.clear();}tags.clear();sharedKeys.clear();revision++;indexItems=null;indexValue=null;cacheChecked.clear();coverChecked.clear();tagTried.clear();coverTried.clear();if(stop)player.stop();}
  async function loadFolderArt(c,session,signal,priority=false){
   if(!c)return;const key=coverKey(c);if(folderArt.has(key))return;
   if(!coverChecked.has(key)){const cached=session.remembered?await host.cacheRead(session.namespace+'music-cover:'+key):null;if(signal.aborted||!host.same(session))return;coverChecked.add(key);installArt(folderArt,key,cached);}
@@ -26,8 +26,13 @@ export function createMusicUI(host){
  }
  async function readOne(item,session,signal){
   const key=musicKey(item);
+  if(host.isReader?.(item)){
+   const shared=host.masterTag?.(item);if(shared)rememberTags(item,shared,session,false);else cacheChecked.add(key);
+   notify();return;
+  }
   if(!cacheChecked.has(key)){const cached=session.remembered?await host.cacheRead(session.namespace+'music-tag:'+key):null;if(signal.aborted||!host.same(session))return;cacheChecked.add(key);if(cached)rememberTags(item,cached,session);}
-  if(!tagArt.has(key))await loadFolderArt(item.musicCover,session,signal);
+  if(!tags.has(key)){const shared=host.masterTag?.(item);if(shared)rememberTags(item,shared,session,false);}
+  if(!tagArt.has(key)&&!host.masterTag?.(item))await loadFolderArt(item.musicCover,session,signal);
   if(signal.aborted||!host.same(session))return;if(tags.has(key)||item.musicCover&&folderArt.has(coverKey(item.musicCover)))notify();
   if(tags.has(key)||tagTried.has(key)||!item.size||!host.canFetchMetadata())return;tagTried.add(key);
   try{const data=await readMusicTags({item,signal,getToken:()=>!signal.aborted&&host.same(session)?host.tokenFor(item.id):'',onUnauthorized:host.unauthorized});if(signal.aborted||!host.same(session))return;rememberTags(item,data,session);notify();}
@@ -36,7 +41,7 @@ export function createMusicUI(host){
  function prepare(preferred=[]){
   if(!host.viewActive()||!host.session().namespace)return;
   const list=index(),ordered=[...preferred,...list.albumList.map(a=>a.tracks[0]?.item).filter(Boolean),...host.items()];
-  for(const item of ordered){const k=musicKey(item),c=item.musicCover,needTags=!tags.has(k)&&(!cacheChecked.has(k)||host.canFetchMetadata()&&!tagTried.has(k)&&item.size),needCover=c&&!tagArt.has(k)&&!folderArt.has(coverKey(c))&&(!coverChecked.has(coverKey(c))||host.canFetchMetadata()&&!coverTried.has(coverKey(c)));if(needTags||needCover)jobs.set(k,item);}
+  for(const item of ordered){if(host.isReader?.(item)&&(!host.masterTag?.(item)||tags.has(musicKey(item))))continue;const k=musicKey(item),c=item.musicCover,needTags=!tags.has(k)&&(!cacheChecked.has(k)||host.canFetchMetadata()&&!tagTried.has(k)&&item.size),needCover=c&&!tagArt.has(k)&&!folderArt.has(coverKey(c))&&(!coverChecked.has(coverKey(c))||host.canFetchMetadata()&&!coverTried.has(coverKey(c)));if(needTags||needCover)jobs.set(k,item);}
   if(!running&&jobs.size)void run();
  }
  async function run(){
@@ -151,5 +156,5 @@ export function createMusicUI(host){
  $('musicNowFavorite').onclick=()=>{const t=player.snapshot().current;if(t){host.toggleFavorite(t.id);updatePlayer(player.snapshot());}};
  $('musicExpand').onclick=host.openPlayer;$('musicMinimize').onclick=host.minimizePlayer;$('musicStop').onclick=$('musicPlayerStop').onclick=()=>{player.stop();host.minimizePlayer();};
  $('musicDialog').addEventListener('cancel',e=>{e.preventDefault();host.minimizePlayer();});
- return {index,art,albumArt,trackArt,render,prepare,stopMetadata,reset,startTrack,startAlbum,player,revealCurrent,refresh:()=>updatePlayer(player.snapshot()),pauseForVideo:()=>{if(player.snapshot().current){player.suspend();setSession(null);}}};
+ return {installShared:(item,data)=>{const k=musicKey(item);if(host.isReader?.(item)||sharedKeys.has(k)||!tags.has(k)){rememberTags(item,data,host.session(),false);notify();}else if(!tagArt.has(k)&&data.picture instanceof Blob){installArt(tagArt,k,data.picture);revision++;notify();}},index,art,albumArt,trackArt,render,prepare,stopMetadata,reset,startTrack,startAlbum,player,revealCurrent,refresh:()=>updatePlayer(player.snapshot()),pauseForVideo:()=>{if(player.snapshot().current){player.suspend();setSession(null);}}};
 }
