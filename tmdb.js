@@ -28,6 +28,16 @@ function artwork(d){
  const urls=uniq([image(posters.find(p=>p.iso_639_1==='es')?.file_path),image(d.poster_path),...posters.map(p=>image(p.file_path))]).slice(0,8);
  return {poster:urls[0]||'',posterAlternates:urls.slice(1),backdrop:image(d.backdrop_path,'w1280')||image(list(d.images?.backdrops)[0]?.file_path,'w1280')};
 }
+const imageLogo=path=>typeof path==='string'&&/^\/[A-Za-z0-9_-]{1,120}\.(?:png|svg|webp)$/i.test(path)?'https://image.tmdb.org/t/p/'+(/\.svg$/i.test(path)?'original':'w500')+path:'';
+const langRank=v=>v==='es'?0:v===null||v===undefined?1:v==='en'?2:3;
+export function cinemaExtras(d,kind){
+ const id=intId(d?.id);if(!id||d.adult===true)return null;
+ const art=artwork(d),logos=list(d.images?.logos).filter(x=>langRank(x.iso_639_1)<3).sort((a,b)=>langRank(a.iso_639_1)-langRank(b.iso_639_1)||Number(b.vote_average||0)-Number(a.vote_average||0));
+ const trailers=list(d.videos?.results).filter(v=>v.site==='YouTube'&&/^[A-Za-z0-9_-]{11}$/.test(v.key||'')&&['Trailer','Teaser'].includes(v.type)).sort((a,b)=>Number(b.official===true)-Number(a.official===true)||(a.iso_639_1==='es'?0:a.iso_639_1==='en'?1:2)-(b.iso_639_1==='es'?0:b.iso_639_1==='en'?1:2)||Number(b.type==='Trailer')-Number(a.type==='Trailer'));
+ const cast=list(d.credits?.cast).filter(x=>plain(x.name,100)).slice(0,12).map(x=>({name:plain(x.name,100),role:plain(x.character,100),photo:image(x.profile_path,'w185')}));
+ const related=list(d.recommendations?.results).filter(x=>x.adult!==true&&intId(x.id)&&String(x.id)!==id&&plain(x.title||x.name,160)).slice(0,12).map(x=>({id:intId(x.id),title:plain(x.title||x.name,160),poster:image(x.poster_path),year:year(x.release_date||x.first_air_date)}));
+ return {id,kind,logo:logos.map(x=>imageLogo(x.file_path)).find(Boolean)||'',posters:uniq([art.poster,...art.posterAlternates]),backdrops:uniq([art.backdrop,...list(d.images?.backdrops).map(x=>image(x.file_path,'w1280'))]).slice(0,8),trailer:trailers.length?{key:trailers[0].key,language:plain(trailers[0].iso_639_1,8),type:trailers[0].type}:null,cast,related,rating:Number(d.vote_average)>0&&Number(d.vote_average)<=10?Number(d.vote_average):null,collectionId:intId(d.belongs_to_collection?.id),collectionName:plain(d.belongs_to_collection?.name,160)};
+}
 function film(d){
  const tmdbId=intId(d?.id);if(!tmdbId||d.adult===true)return null;
  const title=translations(d,'movie'),art=artwork(d),imdb=IMDB.test(d.imdb_id||d.external_ids?.imdb_id||'')?(d.imdb_id||d.external_ids.imdb_id).toLowerCase():'';
@@ -79,5 +89,17 @@ export function createTmdbClient(raw,{fetcher=(...args)=>fetch(...args)}={}){
   const rows=list(d?.results).filter(x=>x.adult!==true&&(!q.year||year(x.first_air_date)===q.year)&&(equal(x.name,q.name)||equal(x.original_name,q.name)));
   return rows.length===1?tv(rows[0].id,signal):null;
  }
- return {check:async signal=>{const d=await request('/configuration',{},signal);if(!d?.images?.secure_base_url)throw Error('No se pudo validar la respuesta de TMDB.');return true;},movie,tv,searchMovies,series};
+ async function extras(kind,id,signal){
+  id=intId(id);if(!id||!['movie','tv'].includes(kind))return null;
+  const d=await request('/'+kind+'/'+id,{language:LANG,append_to_response:'images,videos,credits,recommendations',include_image_language:'es,en,null',include_video_language:'es,en'},signal);
+  return intId(d?.id)===id?cinemaExtras(d,kind):null;
+ }
+ async function season(id,n,signal){
+  id=intId(id);n=Number(n);if(!id||!Number.isInteger(n)||n<0||n>999)return null;
+  const d=await request('/tv/'+id+'/season/'+n,{language:LANG},signal);
+  if(!d||Number(d.season_number)!==n||!Array.isArray(d.episodes))return null;
+  const episodes=d.episodes.filter(e=>Number(e.season_number)===n&&Number.isInteger(e.episode_number)&&e.episode_number>0).slice(0,1000).map(e=>({number:e.episode_number,title:plain(e.name,180),summary:plain(e.overview,650),still:image(e.still_path,'w500'),runtime:Number(e.runtime)>0?Number(e.runtime):null,airDate:/^\d{4}-\d{2}-\d{2}$/.test(e.air_date||'')?e.air_date:''}));
+  return {id,season:n,episodes};
+ }
+ return {extras,season,check:async signal=>{const d=await request('/configuration',{},signal);if(!d?.images?.secure_base_url)throw Error('No se pudo validar la respuesta de TMDB.');return true;},movie,tv,searchMovies,series};
 }
