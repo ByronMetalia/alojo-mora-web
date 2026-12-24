@@ -67,7 +67,7 @@ async function searchWiki(identity,opts,lang='es',manual=false){
   const years=yearClaim(e);
   if(identity.year&&years.length&&!years.includes(identity.year)&&!labels.some(x=>same(x,identity.alternate)))continue;
   if(!labels.some(x=>(manual?looseSame:same)(x,identity.name)||same(x,identity.alternate)))continue;
-  matches.push({id,tmdbId:filmTmdb(e),originalTitle:plain(e.labels?.en?.value||page.title.replace(/\s*\([^)]*\)\s*$/,'')),localized:plain(page.title.replace(/\s*\([^)]*\)\s*$/,'')),year:identity.year&&years.includes(identity.year)?identity.year:years[0]||null,summary:plain(page.extract).slice(0,650),summaryLanguage:lang,poster:safeMovieImage(page.thumbnail?.source),wiki:'https://'+lang+'.wikipedia.org/?curid='+page.pageid,pageid:page.pageid,lang});
+  matches.push({id,tmdbId:filmTmdb(e),originalTitle:plain(e.labels?.en?.value||page.title.replace(/\s*\([^)]*\)\s*$/,'')),localized:plain(page.title.replace(/\s*\([^)]*\)\s*$/,'')),titleLanguage:lang,year:identity.year&&years.includes(identity.year)?identity.year:years[0]||null,summary:plain(page.extract).slice(0,650),summaryLanguage:lang,poster:safeMovieImage(page.thumbnail?.source),wiki:'https://'+lang+'.wikipedia.org/?curid='+page.pageid,pageid:page.pageid,lang});
  }
  return matches;
 }
@@ -82,7 +82,7 @@ async function searchWikidata(identity,opts,lang='en',manual=false){
   const labels=[...Object.values(e.labels||{}).map(x=>x.value),...Object.values(e.aliases||{}).flat().map(x=>x.value)];
   if(!labels.some(x=>(manual?looseSame:same)(x,identity.name)||same(x,identity.alternate)))continue;
   if(identity.year&&!years.includes(identity.year)&&!labels.some(x=>same(x,identity.alternate)))continue;
-  matches.push({id,tmdbId:filmTmdb(e),originalTitle:plain(e.labels?.en?.value||identity.name),localized:plain(e.labels?.es?.value||e.labels?.en?.value||identity.name),year:identity.year&&years.includes(identity.year)?identity.year:years[0]||null,summary:'',summaryLanguage:'',wikidata:true,posterName:claim(e,'P3383').find(v=>typeof v==='string')||''});
+  matches.push({id,tmdbId:filmTmdb(e),originalTitle:plain(e.labels?.en?.value||identity.name),localized:plain(e.labels?.es?.value||e.labels?.en?.value||identity.name),titleLanguage:e.labels?.es?.value?'es':'en',year:identity.year&&years.includes(identity.year)?identity.year:years[0]||null,summary:'',summaryLanguage:'',wikidata:true,posterName:claim(e,'P3383').find(v=>typeof v==='string')||''});
  }
  return matches;
 }
@@ -108,7 +108,7 @@ export async function fetchMovieMetadata(raw,{override='',fetcher=fetch,signal}=
  else{
   const [direct,localized]=await Promise.all([searchCinema(identity,opts),searchWiki(identity,opts)]);
   const choices=new Map();
-  const add=matches=>{for(const match of matches){const prev=choices.get(match.id)||{};choices.set(match.id,{...prev,...match,localized:prev.localized||match.localized,summary:prev.summary||match.summary,summaryLanguage:prev.summary?prev.summaryLanguage:match.summaryLanguage,poster:prev.poster||match.poster,wiki:prev.wiki||match.wiki,pageid:prev.pageid||match.pageid,lang:prev.lang||match.lang});}};
+  const add=matches=>{for(const match of matches){const prev=choices.get(match.id)||{};choices.set(match.id,{...prev,...match,localized:prev.localized||match.localized,titleLanguage:prev.localized?prev.titleLanguage:match.titleLanguage,summary:prev.summary||match.summary,summaryLanguage:prev.summary?prev.summaryLanguage:match.summaryLanguage,poster:prev.poster||match.poster,wiki:prev.wiki||match.wiki,pageid:prev.pageid||match.pageid,lang:prev.lang||match.lang});}};
   add(direct);add(localized);
   // English articles can identify films and international shorts that have no Spanish article.
   if(!choices.size||choices.size===1&&!Array.from(choices.values()).some(m=>m.poster))add(await searchWiki(identity,opts,'en'));
@@ -134,7 +134,7 @@ export async function fetchMovieMetadata(raw,{override='',fetcher=fetch,signal}=
  const runtime=Number.parseInt(String(m?.runtime||''),10),rating=Number(m?.imdbRating);
  const commons=selected.posterName&&!selected.poster?await commonsPoster(selected.posterName,opts):'';
  const posters=[...new Set([safeMovieImage(m?.poster),safeMovieImage(selected.poster),commons,'https://images.metahub.space/poster/medium/'+selected.id+'/img'].filter(Boolean))];
- return {id:selected.id,title,originalTitle:plain(m?.name)||title,year,poster:posters[0],posterAlternates:posters.slice(1),backdrop:safeMovieImage(m?.background),summary,summaryLanguage,genres:arr(m?.genres||m?.genre).map(g=>genres[g.toLowerCase()]||g),runtime:Number.isFinite(runtime)&&runtime>0?runtime:null,rating:Number.isFinite(rating)&&rating>0&&rating<=10?rating:null,director:arr(m?.director),cast:arr(m?.cast),country:arr(m?.country),wiki:selected.wiki||'',link:'https://www.imdb.com/title/'+selected.id+'/'};
+ return {id:selected.id,title,titleLanguage:selected.localized?(selected.titleLanguage||'es'):'en',originalTitle:plain(m?.name)||title,year,poster:posters[0],posterAlternates:posters.slice(1),backdrop:safeMovieImage(m?.background),summary,summaryLanguage,genres:arr(m?.genres||m?.genre).map(g=>genres[g.toLowerCase()]||g),runtime:Number.isFinite(runtime)&&runtime>0?runtime:null,rating:Number.isFinite(rating)&&rating>0&&rating<=10?rating:null,director:arr(m?.director),cast:arr(m?.cast),country:arr(m?.country),wiki:selected.wiki||'',link:'https://www.imdb.com/title/'+selected.id+'/'};
 }
 
 
@@ -146,20 +146,21 @@ function candidateMeta(source){
  const posters=[...new Set([source.poster,...(Array.isArray(source.posterAlternates)?source.posterAlternates:[]),'https://images.metahub.space/poster/medium/'+id+'/img'].map(safeMovieImage).filter(Boolean))];
  const tmdbId=/^[1-9]\d{0,8}$/.test(source.tmdbId||'')?String(source.tmdbId):'';
  const sources=(Array.isArray(source.sources)?source.sources:[]).filter(x=>['Cinemeta','Wikipedia','Wikidata'].includes(x));
- return {id,title,originalTitle:plain(source.originalTitle||title).slice(0,160),year,poster:posters[0]||'',posterAlternates:posters.slice(1,4),backdrop:safeMovieImage(source.backdrop),summary:plain(source.summary).slice(0,900),summaryLanguage:source.summaryLanguage==='es'?'es':source.summary?'en':'',genres:arr(source.genres),runtime:Number(source.runtime)>0&&Number(source.runtime)<=1000?Number(source.runtime):null,rating:Number(source.rating)>0&&Number(source.rating)<=10?Number(source.rating):null,director:arr(source.director),cast:arr(source.cast),country:arr(source.country),wiki:/^https:\/\/(?:es|en)\.wikipedia\.org\/\?curid=\d+$/.test(source.wiki||'')?source.wiki:'',tmdbId,sources:[...new Set(sources)],link:'https://www.imdb.com/title/'+id+'/'};
+ return {id,title,titleLanguage:source.titleLanguage==='es'?'es':source.titleLanguage==='en'?'en':'',originalTitle:plain(source.originalTitle||title).slice(0,160),year,poster:posters[0]||'',posterAlternates:posters.slice(1,4),backdrop:safeMovieImage(source.backdrop),summary:plain(source.summary).slice(0,900),summaryLanguage:source.summaryLanguage==='es'?'es':source.summary?'en':'',genres:arr(source.genres),runtime:Number(source.runtime)>0&&Number(source.runtime)<=1000?Number(source.runtime):null,rating:Number(source.rating)>0&&Number(source.rating)<=10?Number(source.rating):null,director:arr(source.director),cast:arr(source.cast),country:arr(source.country),wiki:/^https:\/\/(?:es|en)\.wikipedia\.org\/\?curid=\d+$/.test(source.wiki||'')?source.wiki:'',tmdbId,sources:[...new Set(sources)],link:'https://www.imdb.com/title/'+id+'/'};
 }
 function movieCandidatePosters(m){return [m.poster,...(m.posterAlternates||[])].map(safeMovieImage).filter(Boolean);}
 function mergeCandidate(first,second,{preferIdentity=false,preferPoster=false}={}){
  if(!first)return second;if(!second)return first;
  const identity=preferIdentity?first:second,other=preferIdentity?second:first;
+ const titleSource=first.titleLanguage==='es'?first:second.titleLanguage==='es'?second:identity;
  const summary=first.summaryLanguage==='es'&&first.summary?first:second.summaryLanguage==='es'&&second.summary?second:second.summary?second:first;
  const images=[...new Set([...(preferPoster?movieCandidatePosters(first):movieCandidatePosters(second)),...(preferPoster?movieCandidatePosters(second):movieCandidatePosters(first))])];
  // Keep real artwork ahead of generic IMDb-based fallback URLs.
  const ordered=images.sort((a,b)=>Number(a.includes('images.metahub.space/'))-Number(b.includes('images.metahub.space/')));
- return candidateMeta({...first,...second,title:identity.title||other.title,originalTitle:identity.originalTitle||other.originalTitle,year:identity.year||other.year,poster:ordered[0],posterAlternates:ordered.slice(1),backdrop:second.backdrop||first.backdrop,summary:summary.summary,summaryLanguage:summary.summaryLanguage,genres:second.genres?.length?second.genres:first.genres,runtime:second.runtime||first.runtime,rating:second.rating||first.rating,director:second.director?.length?second.director:first.director,cast:second.cast?.length?second.cast:first.cast,country:second.country?.length?second.country:first.country,wiki:second.wiki||first.wiki,tmdbId:second.tmdbId||first.tmdbId,sources:[...(first.sources||[]),...(second.sources||[])]});
+ return candidateMeta({...first,...second,title:titleSource.title||identity.title||other.title,titleLanguage:titleSource.titleLanguage,originalTitle:identity.originalTitle||other.originalTitle,year:identity.year||other.year,poster:ordered[0],posterAlternates:ordered.slice(1),backdrop:second.backdrop||first.backdrop,summary:summary.summary,summaryLanguage:summary.summaryLanguage,genres:second.genres?.length?second.genres:first.genres,runtime:second.runtime||first.runtime,rating:second.rating||first.rating,director:second.director?.length?second.director:first.director,cast:second.cast?.length?second.cast:first.cast,country:second.country?.length?second.country:first.country,wiki:summary.wiki||second.wiki||first.wiki,tmdbId:second.tmdbId||first.tmdbId,sources:[...(first.sources||[]),...(second.sources||[])]});
 }
 function cinemaCandidate(m){
- return candidateMeta({id:m.id||m.imdb_id,title:m.name,year:yr(m),poster:m.poster,backdrop:m.background,summary:m.description,summaryLanguage:'en',genres:arr(m.genres||m.genre).map(g=>genres[g.toLowerCase()]||g),runtime:Number.parseInt(String(m.runtime||''),10),rating:m.imdbRating,director:m.director,cast:m.cast,country:m.country,sources:['Cinemeta']});
+ return candidateMeta({id:m.id||m.imdb_id,title:m.name,titleLanguage:'en',year:yr(m),poster:m.poster,backdrop:m.background,summary:m.description,summaryLanguage:'en',genres:arr(m.genres||m.genre).map(g=>genres[g.toLowerCase()]||g),runtime:Number.parseInt(String(m.runtime||''),10),rating:m.imdbRating,director:m.director,cast:m.cast,country:m.country,sources:['Cinemeta']});
 }
 async function wikiFromEntity(e,lang,opts){
  const title=e.sitelinks?.[lang+'wiki']?.title;if(!title||title.length>220)return null;
@@ -170,19 +171,22 @@ async function wikiFromEntity(e,lang,opts){
 }
 // Wikidata indexes external movie identifiers. This resolves TMDB links without an API key,
 // and gives an independent IMDb-ID path when Cinemeta details are unavailable.
-async function publicFilmById(property,id,opts){
- if(!(property==='P345'&&IMDB.test(id)||property==='P4947'&&/^[1-9]\d{0,8}$/.test(id)))return [];
+async function verifiedFilmEntity(property,id,opts){
+ if(!(property==='P345'&&IMDB.test(id)||property==='P4947'&&/^[1-9]\d{0,8}$/.test(id)))return null;
  const r=await json(url(DATA,{action:'query',list:'search',srsearch:'haswbstatement:'+property+'='+id,srnamespace:'0',srlimit:'8'}),opts);
- const ids=[...new Set((r?.query?.search||[]).map(p=>p.title).filter(x=>/^Q\d+$/.test(x)))];if(!ids.length||opts.signal?.aborted)return [];
+ const ids=[...new Set((r?.query?.search||[]).map(p=>p.title).filter(x=>/^Q\d+$/.test(x)))];if(!ids.length||opts.signal?.aborted)return null;
  const data=await json(url(DATA,{action:'wbgetentities',ids:ids.join('|'),props:'claims|labels|aliases|descriptions|sitelinks',languages:'es|en',sitefilter:'eswiki|enwiki'}),opts);
  const matches=Object.values(data?.entities||{}).filter(e=>filmEntity(e)&&claim(e,property).includes(id)&&claim(e,'P345').some(v=>typeof v==='string'&&IMDB.test(v)));
  // Avoid a false match when an external identifier appears on multiple Wikidata items.
- if(matches.length!==1)return [];
- const e=matches[0],imdb=claim(e,'P345').find(v=>typeof v==='string'&&IMDB.test(v)),years=yearClaim(e).sort((a,b)=>a-b);
+ return matches.length===1?matches[0]:null;
+}
+async function publicFilmById(property,id,opts){
+ const e=await verifiedFilmEntity(property,id,opts);if(!e?.id)return [];
+ const imdb=claim(e,'P345').find(v=>typeof v==='string'&&IMDB.test(v)),years=yearClaim(e).sort((a,b)=>a-b);
  const [es,en,commons]=await Promise.all([wikiFromEntity(e,'es',opts),wikiFromEntity(e,'en',opts),commonsPoster(claim(e,'P3383').find(v=>typeof v==='string'),opts)]);
  if(opts.signal?.aborted)return [];
  const synopsis=es?.summary?es:en,posters=[es?.poster,en?.poster,commons].filter(Boolean);
- return [candidateMeta({id:imdb,tmdbId:filmTmdb(e),title:es?.title||plain(e.labels?.es?.value)||en?.title||plain(e.labels?.en?.value),originalTitle:plain(e.labels?.en?.value)||en?.title,year:years[0]||null,poster:posters[0],posterAlternates:posters.slice(1),summary:synopsis?.summary,summaryLanguage:synopsis?.summaryLanguage,wiki:synopsis?.wiki||es?.wiki||en?.wiki,sources:['Wikidata',...(es||en?['Wikipedia']:[])]})].filter(Boolean);
+ return [candidateMeta({id:imdb,tmdbId:filmTmdb(e),title:es?.title||plain(e.labels?.es?.value)||en?.title||plain(e.labels?.en?.value),titleLanguage:es?.title||e.labels?.es?.value?'es':'en',originalTitle:plain(e.labels?.en?.value)||en?.title,year:years[0]||null,poster:posters[0],posterAlternates:posters.slice(1),summary:synopsis?.summary,summaryLanguage:synopsis?.summaryLanguage,wiki:synopsis?.wiki||es?.wiki||en?.wiki,sources:['Wikidata',...(es||en?['Wikipedia']:[])]})].filter(Boolean);
 }
 export async function searchMovieCandidates(raw,{fetcher=fetch,signal}={}){
  const opts={fetcher,signal},identity=movieIdentity(raw),provided=explicitId(raw),tmdb=tmdbMovieId(raw);
@@ -227,4 +231,27 @@ export async function selectMovieCandidate(candidate,{fetcher=fetch,signal}={}){
  if(!detailed)return seed;
  // Never replace the user's chosen title/year/artwork with a conflicting detail response.
  return mergeCandidate(seed,candidateMeta({...detailed,sources:['Cinemeta']}),{preferIdentity:true,preferPoster:true});
+}
+
+// Existing fiches are refreshed by their public IMDb identity, not by guessing a translated title.
+// This changes text only; selected artwork, release year, file binding and manual choice are preserved.
+export function needsMovieSpanish(m,now=Date.now()){
+ return !!(m&&!m.private&&IMDB.test(m.id||'')&&(m.titleLanguage!=='es'||m.summaryLanguage!=='es'||!m.summary)&&(!m.spanishCheckedAt||now-m.spanishCheckedAt>=86400000));
+}
+export async function localizeMovieMetadata(m,{fetcher=fetch,signal}={}){
+ if(!needsMovieSpanish(m)||signal?.aborted)return m;
+ const opts={fetcher,signal},e=await verifiedFilmEntity('P345',m.id,opts);
+ if(signal?.aborted)return m;
+ const updated={...m,spanishCheckedAt:Date.now()};
+ if(!e?.id)return updated;
+ const spanishTitle=plain(e.labels?.es?.value);
+ const es=await wikiFromEntity(e,'es',opts);
+ if(signal?.aborted)return m;
+ // Article/title labels in Spanish are valid even when the official title remains in English.
+ const title=spanishTitle||es?.title;
+ if(title){updated.title=title.slice(0,160);updated.titleLanguage='es';}
+ if(es?.summary&&(!m.summary||m.summaryLanguage!=='es')){
+  updated.summary=es.summary;updated.summaryLanguage='es';updated.wiki=es.wiki;
+ }
+ return updated;
 }

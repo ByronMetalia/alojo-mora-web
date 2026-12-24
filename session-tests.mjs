@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./movie-metadata.js?v=20261224-filmsearch4'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./movie-metadata.js?v=20261224-spanish1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261223-stream1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261222-native1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261223-folders2'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261222-series3'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -352,5 +352,28 @@ test('movie search offers selectable posters, leaves prior fiche unchanged on fa
   await until(()=>[...persisted.entries()].some(([key,v])=>key.includes('movie-meta:v2:'+id)&&v?.manual&&v?.id==='tt2000002'));
   // Reopen while disconnected: the selected fiche must still display.
   await boot();await until(()=>el('login').hidden);sectionClick('movies');await until(()=>el('mediaGrid').innerHTML.includes(poster));assert.match(el('mediaGrid').innerHTML,/Example Hero: The Return/);
+ }finally{files[movie]=old;}
+});
+
+test('saved manual movie fiche gets Spanish text in background without replacing the original poster',async()=>{
+ storage.clear();persisted.clear();extra=false;
+ const old=files[movie],id='SPANISH_MOVIE_TEST_12345',imdb='tt2345678',poster='https://image.tmdb.org/t/p/w500/selected.jpg';
+ files[movie]=[{id,name:'Example Movie (2021).mp4',mimeType:'video/mp4'}];
+ try{
+  await boot(books);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer));
+  const key=storage.get(pointer)+'movie-meta:v2:'+id+':Example Movie:2021';
+  persisted.set(key,{id:imdb,manual:true,title:'Example Movie',originalTitle:'Example Movie',year:2021,summary:'English text.',summaryLanguage:'en',poster,link:'https://www.imdb.com/title/'+imdb+'/'});
+  await boot();await until(()=>el('login').hidden);const orig=globalThis.fetch;
+  const claim=v=>[{mainsnak:{datavalue:{value:v}}}];
+  let complete;const wait=new Promise(r=>complete=r);
+  globalThis.fetch=async(raw,opts)=>{const u=new URL(raw);if(u.hostname==='www.wikidata.org'){
+    await wait;
+    return new Response(JSON.stringify(u.searchParams.get('list')==='search'?{query:{search:[{title:'Q876'}]}}:{entities:{Q876:{id:'Q876',claims:{P345:claim(imdb),P31:claim({id:'Q11424'})},labels:{es:{value:'Película de ejemplo'}},sitelinks:{eswiki:{title:'Película de ejemplo'}}}}}));
+   }if(u.hostname==='es.wikipedia.org')return new Response(JSON.stringify({query:{pages:{876:{pageid:876,title:'Película de ejemplo',pageprops:{wikibase_item:'Q876'},extract:'Descripción española.'}}}}));return orig(raw,opts);
+  };
+  sectionClick('movies');await until(()=>el('mediaGrid').innerHTML.includes(poster));assert.match(el('mediaGrid').innerHTML,/Example Movie/);
+  complete();await until(()=>el('mediaGrid').innerHTML.includes('Película de ejemplo'));assert.match(el('mediaGrid').innerHTML,/selected\.jpg/);
+  await until(()=>persisted.get(key)?.summaryLanguage==='es');assert.equal(persisted.get(key).manual,true);assert.equal(persisted.get(key).id,imdb);assert.equal(persisted.get(key).poster,poster);
+  el('mediaGrid').onclick({target:{closest:s=>s==='[data-open]'?{dataset:{open:id}}:null}});assert.match(el('detailBody').innerHTML,/Descripción española/);
  }finally{files[movie]=old;}
 });

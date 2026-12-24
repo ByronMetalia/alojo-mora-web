@@ -620,3 +620,32 @@ test('TMDB link and IMDb ID resolve by Wikidata exact external identifiers, even
  assert.equal(tmdbMovieId('https://www.themoviedb.org/tv/543210'),'');assert.equal(tmdbMovieId('https://www.themoviedb.org.evil.test/movie/543210'),'');
  assert.deepEqual(await searchMovieCandidates('tmdb:111111',{fetcher}),[],'must verify the actual external ID in the entity, not simply trust a search hit');
 });
+
+import {localizeMovieMetadata,needsMovieSpanish} from './movie-metadata.js';
+test('Spanish refresh changes only text by verified IMDb ID and keeps manual artwork, year and original title',async()=>{
+ const id='tt1234567',m={id,title:'Example Movie',originalTitle:'Example Movie',year:2021,poster:'https://image.tmdb.org/t/p/w500/selected.jpg',posterAlternates:['https://image.tmdb.org/t/p/w500/alt.jpg'],summary:'English synopsis',summaryLanguage:'en',manual:true,link:'https://www.imdb.com/title/'+id+'/'};
+ const claim=v=>[{mainsnak:{datavalue:{value:v}}}],entity={id:'Q765',claims:{P345:claim(id),P31:claim({id:'Q11424'})},labels:{es:{value:'Película de ejemplo'},en:{value:'Example Movie'}},sitelinks:{eswiki:{title:'Película de ejemplo'}}};
+ const calls=[],fetcher=async(raw,opts)=>{const u=new URL(raw);calls.push(u);assert.equal(opts.credentials,'omit');
+  if(u.hostname==='www.wikidata.org'&&u.searchParams.get('list')==='search'){assert.equal(u.searchParams.get('srsearch'),'haswbstatement:P345='+id);return movieJSON({query:{search:[{title:'Q765'}]}});}
+  if(u.hostname==='www.wikidata.org')return movieJSON({entities:{Q765:entity}});
+  if(u.hostname==='es.wikipedia.org')return movieJSON({query:{pages:{765:{pageid:765,title:'Película de ejemplo',pageprops:{wikibase_item:'Q765'},extract:'Sinopsis en español.',thumbnail:{source:'https://image.tmdb.org/t/p/w500/unselected.jpg'}}}}});
+  assert.fail('unexpected provider');
+ };
+ const updated=await localizeMovieMetadata(m,{fetcher});assert.equal(updated.title,'Película de ejemplo');assert.equal(updated.summary,'Sinopsis en español.');assert.equal(updated.titleLanguage,'es');assert.equal(updated.summaryLanguage,'es');assert.equal(updated.wiki,'https://es.wikipedia.org/?curid=765');assert.deepEqual([updated.id,updated.originalTitle,updated.year,updated.poster,updated.posterAlternates,updated.manual],[m.id,m.originalTitle,m.year,m.poster,m.posterAlternates,true]);assert(!needsMovieSpanish(updated));
+ const n=calls.length;assert.equal(await localizeMovieMetadata(updated,{fetcher}),updated);assert.equal(calls.length,n);
+ const missing=await localizeMovieMetadata(m,{fetcher:async()=>movieJSON({})});assert.equal(missing.title,m.title);assert.equal(missing.summary,m.summary);assert(!needsMovieSpanish(missing));assert(needsMovieSpanish(missing,missing.spanishCheckedAt+86400000));
+ const wrong=await localizeMovieMetadata(m,{fetcher:async raw=>new URL(raw).searchParams.get('list')==='search'?movieJSON({query:{search:[{title:'Q765'}]}}):movieJSON({entities:{Q765:{...entity,claims:{...entity.claims,P345:claim('tt5555555')}}}})});assert.equal(wrong.title,m.title);assert.equal(wrong.summary,m.summary);
+ const privateRecord={...m,private:true};assert.equal(await localizeMovieMetadata(privateRecord,{fetcher}),privateRecord);
+});
+test('Spanish candidate text is not overwritten by a later English result for the same IMDb identity',async()=>{
+ const id='tt2345678',entity={id:'Q876',claims:{P345:[{mainsnak:{datavalue:{value:id}}}],P31:[{mainsnak:{datavalue:{value:{id:'Q11424'}}}}],P577:[{mainsnak:{datavalue:{value:{time:'+2021-01-01T00:00:00Z'}}}}]},labels:{es:{value:'Título de ejemplo'},en:{value:'Example Movie'}}};
+ const fetcher=async raw=>{const u=new URL(raw);if(u.pathname.includes('/catalog/'))return movieJSON({metas:[{id,name:'Example Movie',type:'movie',releaseInfo:'2021'}]});
+  if(u.pathname.includes('/meta/'))return movieJSON({meta:{id,name:'Example Movie',type:'movie',releaseInfo:'2021',description:'English text'}});
+  if(u.hostname==='www.wikidata.org'){if(u.searchParams.get('action')==='wbgetentities')return movieJSON({entities:{Q876:entity}});return movieJSON({});}
+  const spanish=u.hostname==='es.wikipedia.org';
+  if(u.searchParams.get('list')==='search')return movieJSON({query:{search:[{pageid:876}]}});
+  return movieJSON({query:{pages:{876:{pageid:876,title:spanish?'Título de ejemplo':'Example Movie',pageprops:{wikibase_item:'Q876'},extract:spanish?'Descripción española.':'English text.'}}}});
+ };
+ const found=await searchMovieCandidates('Example Movie (2021)',{fetcher});assert.equal(found.length,1);assert.equal(found[0].title,'Título de ejemplo');assert.equal(found[0].summary,'Descripción española.');
+ const selected=await selectMovieCandidate(found[0],{fetcher});assert.equal(selected.title,'Título de ejemplo');assert.equal(selected.originalTitle,'Example Movie');assert.equal(selected.summaryLanguage,'es');
+});
