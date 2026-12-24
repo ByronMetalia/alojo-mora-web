@@ -649,3 +649,25 @@ test('Spanish candidate text is not overwritten by a later English result for th
  const found=await searchMovieCandidates('Example Movie (2021)',{fetcher});assert.equal(found.length,1);assert.equal(found[0].title,'Título de ejemplo');assert.equal(found[0].summary,'Descripción española.');
  const selected=await selectMovieCandidate(found[0],{fetcher});assert.equal(selected.title,'Título de ejemplo');assert.equal(selected.originalTitle,'Example Movie');assert.equal(selected.summaryLanguage,'es');
 });
+
+test('movie-indexed anime OVA resolves exact TMDB or IMDb and start year; excludes retired ID and ordinary series',async()=>{
+ const imdb='tt1286785',tmdb='652754',retired='65973',title='Dragon Ball Z Side Story: Plan to Eradicate the Saiyans';
+ const claim=(value,rank='normal')=>({rank,mainsnak:{datavalue:{value}}});
+ // Reproduce the public entity's classification, two TMDB claims, and P580-only year.
+ const ova={id:'Q105094936',labels:{en:{value:title}},descriptions:{en:{value:'Japanese OVA series'}},claims:{P31:[claim({id:'Q113687694'})],P345:[claim(imdb)],P4947:[claim(retired,'deprecated'),claim(tmdb)],P580:[claim({time:'+1993-07-23T00:00:00Z'})]}};
+ const provider=entity=>async raw=>{const u=new URL(raw);if(u.hostname!=='www.wikidata.org')return movieJSON({});
+  if(u.searchParams.get('list')==='search')return movieJSON({query:{search:[{title:entity.id}]}});
+  if(u.searchParams.get('action')==='wbsearchentities')return movieJSON({search:[{id:entity.id}]});
+  return movieJSON({entities:{[entity.id]:entity}});
+ };
+ for(const input of ['https://www.themoviedb.org/movie/652754-z','tmdb:652754',imdb,title+' (1993)']){
+  const found=await searchMovieCandidates(input,{fetcher:provider(ova)});assert.equal(found.length,1,input);assert.equal(found[0].id,imdb);assert.equal(found[0].tmdbId,tmdb);assert.equal(found[0].year,1993);assert.equal(found[0].title,title);
+  const selected=await selectMovieCandidate(found[0],{fetcher:provider(ova)});assert.equal(selected.id,imdb);assert.equal(selected.tmdbId,tmdb);
+ }
+ assert.deepEqual(await searchMovieCandidates('tmdb:'+retired,{fetcher:provider(ova)}),[]);
+ assert.deepEqual(await searchMovieCandidates(title+' (2010)',{fetcher:provider(ova)}),[]);
+ const series={...ova,descriptions:{en:{value:'Japanese television series'}},claims:{...ova.claims,P31:[claim({id:'Q5398426'})]}};
+ assert.deepEqual(await searchMovieCandidates('tmdb:'+tmdb,{fetcher:provider(series)}),[]);
+ const noMovieID={...ova,claims:{...ova.claims,P4947:[claim(retired,'deprecated')]}};
+ assert.deepEqual(await searchMovieCandidates(imdb,{fetcher:provider(noMovieID)}),[]);
+});

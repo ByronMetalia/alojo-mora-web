@@ -2,7 +2,7 @@ import {GOOGLE_CLIENT_ID} from './config.js';
 import {createMusicUI} from './music-ui.js?v=20261223-stream1';
 import {scope,norm,esc,validId,folderId,scanCollection,SECTIONS,previewCount,matchScore,safeCover,similarity,episodeInfo,groupEpisodes,compareEpisodes,movieFolderNavigation,movieInFolder} from './library.js?v=20261223-folders2';
 import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect,normalizeAudioDelay} from './video-player.js?v=20261222-native1';
-import {movieIdentity,fetchMovieMetadata,safeMovieImage,safeMovieLink,localMovieMetadata,searchMovieCandidates,selectMovieCandidate,tmdbMovieId,needsMovieSpanish,localizeMovieMetadata} from './movie-metadata.js?v=20261224-spanish1';
+import {movieIdentity,fetchMovieMetadata,safeMovieImage,safeMovieLink,localMovieMetadata,searchMovieCandidates,selectMovieCandidate,tmdbMovieId,needsMovieSpanish,localizeMovieMetadata} from './movie-metadata.js?v=20261224-ova1';
 import {seriesIdentity,fetchSeriesMetadata,safeSeriesImage,safeSeriesLink} from './series-metadata.js?v=20261222-series3';
 import {normalizeBrightness,brightnessAfterMovement,BRIGHTNESS_MIN,BRIGHTNESS_MAX,createScreenKeeper} from './player-comfort.js?v=20261222-sync2';
 const $=id=>document.getElementById(id);
@@ -579,7 +579,7 @@ $('movieLookupForm').onsubmit=async event=>{
   const found=await searchMovieCandidates(value,{signal:ctrl.signal});
   if(!liveMovieLookup(session,ctrl))return;
   session.candidates=found;
-  if(!found.length){const year=movieIdentity(value).year;movieLookupStatus(year?'No encontramos una película de '+year+'. Prueba el título original o pega su enlace de IMDb o TMDB.':'No encontramos resultados. Prueba otro título o pega su enlace de IMDb o TMDB.');return;}
+  if(!found.length){const identity=movieIdentity(value),year=identity.year;movieLookupStatus(tmdbMovieId(value)?'No se pudo resolver ese enlace con las fuentes disponibles. Prueba el IMDb de la misma película o su título y año.':year?'No encontramos una película de '+year+'. Prueba el título original o pega su enlace de IMDb o TMDB.':'No encontramos resultados. Prueba otro título o pega su enlace de IMDb o TMDB.');return;}
   movieLookupStatus('Selecciona la película correcta.');
   $('movieLookupResults').innerHTML=found.map(m=>'<button class="movie-lookup-result" type="button" data-movie-candidate="'+esc(m.id)+'"><span class="movie-lookup-art">'+(safeMovieImage(m.poster)?'<img src="'+esc(m.poster)+'" data-poster-alternates="'+esc(JSON.stringify(m.posterAlternates||[]))+'" alt="" loading="lazy" referrerpolicy="no-referrer">':'')+'</span><span class="movie-lookup-copy"><strong>'+esc(m.title)+'</strong><small>'+esc([m.year||'Año no disponible',...(m.sources||[])].join(' · '))+'</small></span><span class="movie-lookup-pick">Elegir</span></button>').join('');
   bindImages($('movieLookupResults'));
