@@ -73,3 +73,9 @@ Plantilla para la siguiente entrada:
 - Commit/ref y pruebas ejecutadas (resultado; distinguir simuladas de reales):
 - Decisiones, riesgos y pendientes:
 - Siguiente tarea concreta:
+
+### 2026-12-24 — Fase 1, ChatGPT / feat/catalogo-maestro-acceso
+- Base: main 836ed5fcb64afeb0850b04d633e4f861a85947e1. Se verificó que la rama estaba idéntica; no incluye los cambios de Gemini. Los acuerdos de conversación posteriores (publicación incremental automática e invitaciones por sección con gestión desde app) quedan en docs/CONTRATO-CATALOGO-MAESTRO.md como dirección pendiente de verificar e integrar; ninguna ampliación OAuth se realizó.
+- Cambios: master-catalog.js, master-cache.js, master-catalog-tests.mjs, package.json y contrato. Exportación/validación/conciliación aisladas por sección, adaptador de caché existente, portadas por hash, sin modificación de app.js ni libros, reproductores, interfaz o Drive. Se exige confirmación de fichas de películas/series antiguas sin revisión del archivo. No se publica catálogo real.
+- Verificación: npm ci --ignore-scripts completado; npm test 88/88 (12 nuevas + 76 existentes), npm run build y node --check correctos. Los recursos binarios de la versión base faltantes en el entorno local se restauraron desde el repositorio comprobando su hash; no se incluyen como cambios. Pruebas sintéticas, sin cuentas reales.
+- Ref: rama feat/catalogo-maestro-acceso, PR de revisión Fase 1, sin fusionar main. La siguiente fase es conectar la exportación/lectura privada y verificar la publicación incremental con permisos limitados; después login, solicitudes y gestión de lectores por sección. No afirmar que ya se implementaron esas funciones.
