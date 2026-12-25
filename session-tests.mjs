@@ -563,18 +563,22 @@ test('administrator activates limited publishing, recovers Picker denial and sel
   window.gapi={load(name,opts){assert.equal(name,'picker');opts.onerror();}};
   await el('masterPicker').onclick();
   assert.match(el('masterAutoStatus').textContent,/no se pudo cargar/);assert(!el('masterPicker').disabled);
-  class DocsView{setIncludeFolders(){return this;}setSelectFolderEnabled(){return this;}setMode(){return this;}setEnableDrives(){return this;}}
+  let views=[],features=[],maxItems=0;
+  class DocsView{setIncludeFolders(v){assert(v);return this;}setSelectFolderEnabled(v){assert(v);return this;}setMimeTypes(v){assert.equal(v,'application/vnd.google-apps.folder');return this;}setMode(){return this;}setEnableDrives(){assert(!this.target);this.shared=true;return this;}setFileIds(v){assert.equal(v,books);this.target=v;return this;}setQuery(v){assert.equal(v,'Libros');this.query=v;return this;}}
   class PickerBuilder{
-   addView(){return this;}setOAuthToken(token){assert.equal(token,'PUBLISH_TOKEN_TEST_NOT_PERSISTED');return this;}
+   constructor(){views=[];features=[];maxItems=0;}addView(view){views.push(view);return this;}enableFeature(v){features.push(v);return this;}setMaxItems(v){maxItems=v;return this;}setSelectableMimeTypes(v){assert.equal(v,'application/vnd.google-apps.folder');return this;}setLocale(v){assert.equal(v,'es');return this;}setOAuthToken(token){assert.equal(token,'PUBLISH_TOKEN_TEST_NOT_PERSISTED');return this;}
    setDeveloperKey(){return this;}setAppId(){return this;}setOrigin(origin){assert.equal(origin,location.origin);return this;}setTitle(){return this;}
    setCallback(fn){callback=fn;return this;}build(){return {setVisible(v){if(v)assert.equal(el('manage').open,false,'native modal must not cover Picker');}};}
   }
-  window.gapi.load=(name,opts)=>{assert.equal(name,'picker');google.picker={DocsView,PickerBuilder,ViewId:{FOLDERS:'folders'},DocsViewMode:{LIST:'list'},Action:{CANCEL:'cancel',PICKED:'picked',ERROR:'error'}};opts.callback();};
-  await el('masterPicker').onclick();assert.match(el('masterAutoStatus').textContent,/Selecciona la carpeta/);
+  window.gapi.load=(name,opts)=>{assert.equal(name,'picker');google.picker={DocsView,PickerBuilder,ViewId:{FOLDERS:'folders'},DocsViewMode:{LIST:'list'},Feature:{MULTISELECT_ENABLED:'multiselectEnabled'},Action:{CANCEL:'cancel',PICKED:'picked',ERROR:'error'}};opts.callback();};
+  await el('masterPicker').onclick();assert.match(el('masterAutoStatus').textContent,/Confirma la carpeta/);
+  assert.equal(views.length,1);assert.equal(views[0].target,books);assert.deepEqual(features,['multiselectEnabled']);assert.equal(maxItems,1);
+  assert(el('masterPickerManual').disabled);
   await callback({action:'cancel'});assert.match(el('masterAutoStatus').textContent,/cancelada/);assert(el('manage').open);
-  await el('masterPicker').onclick();await callback({action:'error'});assert.match(el('masterAutoStatus').textContent,/informó un error/);
+  await el('masterPickerManual').onclick();assert.equal(views.length,2);assert.equal(views[0].query,'Libros');assert.equal(views[1].shared,true);assert(views.every(v=>!v.target));await callback({action:'error'});assert.match(el('masterAutoStatus').textContent,/informó un error/);
   await el('masterPicker').onclick();await callback({action:'picked',docs:[{id:root}]});
   assert.match(el('masterAutoStatus').textContent,/exactamente/);assert.equal(writes,0);
+  await el('masterPicker').onclick();await callback({action:'picked',docs:[{id:books},{id:root}]});assert.match(el('masterAutoStatus').textContent,/exactamente/);assert.equal(writes,0);
   await el('masterPicker').onclick();await callback({action:'picked',docs:[{id:books}]});
   assert.match(el('masterAutoStatus').textContent,/Drive no confirmó la escritura/);assert.equal(writes,0);
   folderGranted=true;
