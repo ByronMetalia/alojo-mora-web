@@ -168,6 +168,7 @@ function paintAuto(){
  $('masterAutoStop').hidden=!enabled;
  $('masterAutoStop').disabled=publishAuthBusy||!!pickerSession;
  $('masterPicker').disabled=!ctx||!valid||publishBusy||publishAuthBusy||!!pickerSession;
+ $('masterPickerManual').disabled=$('masterPicker').disabled;
  $('masterPicker').textContent=pickerSession?'Abriendo selector de Google…':'Autorizar carpeta en Google';
  $('masterAutoStatus').textContent=ctx?(autoMessages.get(ctx.folderId)||(enabled?(valid?'Publicación automática activa mientras la app esté conectada.':'Publicación configurada. Renueva el permiso de escritura para continuar.'):'Publicación automática desactivada. Solo se subirán fichas y portadas generadas.')):'Selecciona una sección.';
 }
@@ -429,7 +430,7 @@ function loadPicker(){
   if(window.gapi)load();else{script=document.createElement('script');script.src='https://apis.google.com/js/api.js';script.async=true;script.onload=load;script.onerror=()=>finish(Error('No se pudo cargar el selector de Google. Comprueba la conexión e inténtalo de nuevo.'));document.head.appendChild(script);}
  }).finally(()=>{pickerLoading=null;});return pickerLoading;
 }
-$('masterPicker').onclick=async()=>{
+async function openMasterPicker(manual=false){
  const ctx=autoFolder();if(!ctx||!publishValid()||pickerSession||publishBusy||publishAuthBusy)return;
  const key=$('masterPickerKey').value.trim(),project=$('masterPickerProject').value.trim();
  if(!/^AIza[\w-]{30,}$/.test(key)||!/^\d{6,}$/.test(project)){autoMessages.set(ctx.folderId,'Configura la clave de Google Picker y el número del proyecto actual.');paintAuto();return;}
@@ -451,8 +452,14 @@ $('masterPicker').onclick=async()=>{
  message('Cargando el selector de Google…');
  try{
   try{await loadPicker();}catch(e){conclude(e.message||'No se pudo cargar el selector de Google.');return;}if(!current()){conclude('La autorización de escritura venció. Renuévala y vuelve a intentarlo.');return;}
-  const p=google.picker,view=()=>new p.DocsView(p.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true).setMode(p.DocsViewMode.LIST);
-  const builder=new p.PickerBuilder().addView(view()).setOAuthToken(publishToken).setDeveloperKey(key).setAppId(project).setOrigin(location.origin).setTitle('Selecciona la carpeta de '+label).setCallback(async data=>{
+  const p=google.picker,folderMime='application/vnd.google-apps.folder';
+  const view=()=>new p.DocsView(p.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true).setMimeTypes(folderMime).setMode(p.DocsViewMode.LIST);
+  const first=view(),targeted=!manual&&typeof first.setFileIds==='function';
+  // The exact section is already known from the authorized read-only scan.
+  // Picker still requires the user's consent; no scope or access check is bypassed.
+  if(targeted)first.setFileIds(ctx.folderId);
+  else if(typeof first.setQuery==='function')first.setQuery(ctx.info?.name||label);
+  const builder=new p.PickerBuilder().addView(first).setOAuthToken(publishToken).setDeveloperKey(key).setAppId(project).setOrigin(location.origin).setLocale('es').setTitle('Autoriza la carpeta de '+label).setCallback(async data=>{
    if(finished||pickerSession!==session)return;
    if(!current()){conclude('La autorización de escritura venció. Renuévala y vuelve a intentarlo.');return;}
    if(data.action===p.Action.CANCEL){conclude('Selección cancelada. No se autorizó ninguna carpeta.');return;}
@@ -473,15 +480,20 @@ $('masterPicker').onclick=async()=>{
     if(enabled)await runAutoPublisher(liveCtx);
    }catch(e){conclude('Google seleccionó la carpeta, pero Drive no confirmó la escritura. '+(e.message||'Inténtalo nuevamente.'));}
   });
-  const shared=view();if(typeof shared.setEnableDrives==='function')builder.addView(shared.setEnableDrives(true));
+  // Selection controls (rather than tapping into folders) are useful on touch screens.
+  // The callback independently rejects zero, multiple or wrong folder IDs.
+  builder.enableFeature(p.Feature.MULTISELECT_ENABLED).setMaxItems(1).setSelectableMimeTypes(folderMime);
+  if(!targeted){const shared=view();if(typeof shared.setEnableDrives==='function')builder.addView(shared.setEnableDrives(true));}
   picker=builder.build();
   // Close synchronously before displaying Picker (history.back is asynchronous).
   if($('manage').open){$('manage').close();closedManage=true;navBack();}
-  message('Selecciona la carpeta de '+label+' en Google Drive.');
+  message(targeted?'Confirma la carpeta de '+label+' en Google Drive.':'Selecciona la carpeta de '+label+' en Google Drive.');
   timer=setTimeout(()=>conclude('El selector de Google no completó la selección. Vuelve a intentarlo.'),180000);
   picker.setVisible(true);
  }catch{conclude('No se pudo abrir Google Picker. Comprueba la conexión y vuelve a intentarlo.');}
-};
+}
+$('masterPicker').onclick=()=>openMasterPicker();
+$('masterPickerManual').onclick=()=>openMasterPicker(true);
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').hidden=true,3500)}
 function status(s){$('loginStatus').textContent=s}
 function driveLink(b){return 'https://drive.google.com/file/d/'+encodeURIComponent(b.id)+'/view'}
