@@ -83,7 +83,7 @@ function musicCoverFile(f){
 }
 function rankMusicCover(f){const n=norm(f.name.replace(/\.[^.]+$/,''));return /^(portada|cover|front|folder|album|artwork|caratula)( |$)/.test(n)?0:/back|trasera|contraportada/.test(n)?2:1;}
 export async function scanFolder(root,request,onProgress=()=>{},kind='books',onRoot=()=>{}){
- if(!validId(root))throw Error('Carpeta inválida.');const base=await request('files/'+root,{fields:'id,mimeType,ownedByMe,capabilities(canEdit)'});if(base.mimeType!==FOLDER_MIME)throw Error('El enlace no corresponde a una carpeta de Drive.');
+ if(!validId(root))throw Error('Carpeta inválida.');const base=await request('files/'+root,{fields:'id,mimeType,ownedByMe,driveId,capabilities(canEdit,canAddChildren)',supportsAllDrives:'true'});if(base.mimeType!==FOLDER_MIME)throw Error('El enlace no corresponde a una carpeta de Drive.');
  let queue=[{id:root,path:[],ids:[]}],seen=new Set(),files=new Map(),covers=new Map(),count=0;
  async function browse(node){
   if(seen.has(node.id))return;seen.add(node.id);
@@ -114,10 +114,10 @@ export async function scanFolder(root,request,onProgress=()=>{},kind='books',onR
 }
 export async function resolveCollection(chosen,request){
  if(!validId(chosen))throw Error('Carpeta inválida.');
- let base=await request('files/'+chosen,{fields:'id,name,mimeType,parents'});
+ let base=await request('files/'+chosen,{fields:'id,name,mimeType,parents',supportsAllDrives:'true'});
  if(base.mimeType!==FOLDER_MIME)throw Error('El enlace no corresponde a una carpeta de Drive.');
  // Migrate old Libros links only if their immediate parent really is Media and can be read.
- if(sectionFor(base.name)&&validId(base.parents?.[0])){try{const parent=await request('files/'+base.parents[0],{fields:'id,name,mimeType'});if(parent.mimeType===FOLDER_MIME&&norm(parent.name)==='media'){chosen=base.parents[0];base=parent;}}catch{/* A guest with access only to Libros can continue using that folder. */}}
+ if(sectionFor(base.name)&&validId(base.parents?.[0])){try{const parent=await request('files/'+base.parents[0],{fields:'id,name,mimeType',supportsAllDrives:'true'});if(parent.mimeType===FOLDER_MIME&&norm(parent.name)==='media'){chosen=base.parents[0];base=parent;}}catch{/* A guest with access only to Libros can continue using that folder. */}}
  return {id:chosen,isMedia:norm(base.name)==='media',kind:sectionFor(base.name)||'books'};
 }
 export async function scanCollection(root,request,onProgress=()=>{}){

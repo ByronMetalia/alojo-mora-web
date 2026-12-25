@@ -131,3 +131,12 @@ test('conflicting series group fiches are omitted rather than selecting a random
  const views=collectMasterViews([{ctx,result:{rows,readArt:async()=>null}}]);
  assert.equal(views.records.size,2);assert.equal(views.series.size,0);
 });
+
+test('shared drive publishing requires both verified capabilities and never promotes a reader or an ordinary editor',()=>{
+ const driveId='SHARED_DRIVE_TEST_1234';
+ assert.equal(folderRole({driveId,capabilities:{canEdit:true,canAddChildren:true}}),'publisher');
+ assert.equal(folderRole({driveId,capabilities:{canEdit:true}}),'unknown');
+ assert.equal(folderRole({driveId,capabilities:{canEdit:false,canAddChildren:false}}),'reader');
+ assert.equal(folderRole({ownedByMe:false,capabilities:{canEdit:true,canAddChildren:true}}),'unknown');
+ assert.equal(folderRole({}),'unknown');
+});
