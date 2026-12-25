@@ -140,3 +140,65 @@ test('shared drive publishing requires both verified capabilities and never prom
  assert.equal(folderRole({ownedByMe:false,capabilities:{canEdit:true,canAddChildren:true}}),'unknown');
  assert.equal(folderRole({}),'unknown');
 });
+
+import {PUBLISH_SCOPE,publisherToken,publishMaster} from './master-publish.js';
+test('publication token requires the limited scope, not broad Drive write access',()=>{
+ assert(publisherToken({access_token:'synthetic',scope:PUBLISH_SCOPE}));
+ assert(!publisherToken({access_token:'synthetic',scope:'https://www.googleapis.com/auth/drive.readonly'}));
+ assert(!publisherToken({access_token:'synthetic',scope:PUBLISH_SCOPE+' https://www.googleapis.com/auth/drive'}));
+});
+function fakePublication(){
+ const folderMime='application/vnd.google-apps.folder',files=new Map(),payloads=new Map(),mutations=[];
+ files.set(folderId,{id:folderId,name:'Libros',mimeType:folderMime,capabilities:{canAddChildren:true}});
+ let serial=0;
+ const write=async (method,path,q,body)=>{
+  if(method==='GET'){const r=files.get(path.split('/').at(-1));if(!r)throw Error('No autorizado');return structuredClone(r);}
+  mutations.push({method,path,body});
+  if(method==='PATCH'){
+   const id=path.split('/').at(-1),f=files.get(id);payloads.set(id,body);f.size=String(body.size);return structuredClone(f);
+  }
+  let m,data;
+  if(path==='files')m=JSON.parse(await body.text());
+  else{
+   const bytes=new Uint8Array(await body.arrayBuffer()),str=new TextDecoder().decode(bytes);
+   const boundary=body.type.split('boundary=')[1],headerEnd=str.indexOf('\r\n\r\n'),jsonEnd=str.indexOf('\r\n--'+boundary,headerEnd+4);
+   m=JSON.parse(str.slice(headerEnd+4,jsonEnd));
+   const first=new TextEncoder().encode(str.slice(0,str.indexOf('\r\n\r\n',jsonEnd)+4)).length,tail=new TextEncoder().encode('\r\n--'+boundary+'--\r\n').length;
+   data=new Blob([bytes.slice(first,bytes.length-tail)],{type:m.mimeType});
+  }
+  const id='TEST_GENERATED_FILE_'+String(++serial).padStart(4,'0'),f={id,...m,isAppAuthorized:true,capabilities:{canAddChildren:m.mimeType===folderMime,canEdit:true},size:String(data?.size||0)};
+  files.set(id,f);if(data)payloads.set(id,data);return structuredClone(f);
+ };
+ const read=async(path,q,raw)=>{
+  if(path==='files'){const parent=q.q.match(/'([^']+)'/)[1];return {files:[...files.values()].filter(f=>f.parents?.includes(parent)).map(f=>structuredClone(f))};}
+  if(raw&&q.alt==='media'){const b=payloads.get(path.split('/').at(-1));if(!b)throw Error('No disponible');return new Response(b);}
+  throw Error('unexpected read');
+ };
+ return {files,payloads,mutations,read,write,ctx:{...options,info:{ownedByMe:true}}};
+}
+test('publishes hashed art first and generated manifest last; unchanged does not write, changed fiche only patches its own manifest',async()=>{
+ const f=fakePublication(),r=await make(book,png);
+ const first=await publishMaster({...f,result:r});assert.deepEqual(first,{changed:true,uploaded:1});
+ assert.deepEqual(f.mutations.map(x=>x.path),['files','upload/files','upload/files']);
+ const manifest=[...f.files.values()].find(x=>x.name==='alojo-catalogo-v1.json');
+ assert.equal(await f.payloads.get(manifest.id).text(),r.json);
+ const unchanged=await publishMaster({...f,result:r,previousRaw:r.json});assert.deepEqual(unchanged,{changed:false,uploaded:0});assert.equal(f.mutations.length,3);
+ const newer=await make({...book,title:'Actualizado'},png);
+ const update=await publishMaster({...f,result:newer,previousRaw:r.json});assert.deepEqual(update,{changed:true,uploaded:0});assert.equal(f.mutations.length,4);
+ assert.equal(f.mutations.at(-1).path,'upload/files/'+manifest.id);assert.equal(f.mutations.at(-1).method,'PATCH');
+ assert.equal(await f.payloads.get(manifest.id).text(),newer.json);
+});
+test('publication refuses reader, untagged existing manifest, duplicates, stale copy, and canceled jobs',async()=>{
+ const f=fakePublication(),r=await make(),next=await make({...book,title:'Nueva'});
+ await assert.rejects(publishMaster({...f,ctx:{...f.ctx,info:{ownedByMe:false,capabilities:{canEdit:false}}},result:r}),/Sin permiso/);
+ await assert.rejects(publishMaster({...f,result:r,live:()=>false}),/cancelada/);
+ assert.equal(f.mutations.length,0);
+ await publishMaster({...f,result:r});
+ const existing=[...f.files.values()].find(x=>x.name==='alojo-catalogo-v1.json');
+ await assert.rejects(publishMaster({...f,result:next,previousRaw:'{}'}),/cambió/);
+ delete existing.appProperties;
+ await assert.rejects(publishMaster({...f,result:next,previousRaw:r.json}),/manualmente/);
+ f.files.set('TEST_DUPLICATED_MANIFEST',{...existing,id:'TEST_DUPLICATED_MANIFEST'});
+ await assert.rejects(publishMaster({...f,result:next,previousRaw:r.json}),/duplicados/);
+ assert.equal(f.mutations.length,1);
+});
