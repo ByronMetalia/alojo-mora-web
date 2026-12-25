@@ -47,7 +47,7 @@ export async function readMasterFolder(ctx,request){
   }while(next);
   return map;
  };
- return {rows,async readArt(ref){
+ return {rows,raw,async readArt(ref){
   const name=artPath(ref).split('/')[1];artIndex??=loadIndex();const f=(await artIndex).get(name);
   if(!f||f.mimeType!==ref.mime||Number(f.size)!==ref.size)return null;
   const b=new Blob([await getBytes(request,f,MAX_ART_BYTES)],{type:ref.mime});

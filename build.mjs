@@ -1,6 +1,6 @@
 import { mkdir,cp,rm,writeFile,readFile } from 'node:fs/promises';
 await rm('dist',{recursive:true,force:true});await mkdir('dist/vendor',{recursive:true});
-for(const f of ['index.html','style.css','app.js','master-catalog.js','master-cache.js','master-drive.js','library.js','series-metadata.js','movie-metadata.js','tmdb.js','book-metadata.js','video-player.js','video-recovery.js','music.js','music-ui.js','native-player.js','player-comfort.js','config.js','sw.js','manifest.webmanifest','icon-192.png','icon-512.png','icon-maskable.png','brand.svg','intro.mp4'])await cp(f,'dist/'+f);
+for(const f of ['index.html','style.css','app.js','master-catalog.js','master-cache.js','master-drive.js','master-publish.js','library.js','series-metadata.js','movie-metadata.js','tmdb.js','book-metadata.js','video-player.js','video-recovery.js','music.js','music-ui.js','native-player.js','player-comfort.js','config.js','sw.js','manifest.webmanifest','icon-192.png','icon-512.png','icon-maskable.png','brand.svg','intro.mp4'])await cp(f,'dist/'+f);
 for(const f of ['pdf.min.mjs','pdf.worker.min.mjs'])await cp('node_modules/pdfjs-dist/build/'+f,'dist/vendor/'+f);
 for(const f of ['cmaps','standard_fonts','wasm','iccs','LICENSE'])await cp('node_modules/pdfjs-dist/'+f,'dist/vendor/'+f,{recursive:true});
 await cp('node_modules/jszip/dist/jszip.min.js','dist/vendor/jszip.min.js');await cp('node_modules/jszip/LICENSE.markdown','dist/vendor/JSZIP-LICENSE.md');
