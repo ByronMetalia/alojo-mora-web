@@ -1,4 +1,4 @@
-import {nativeMime,createNativeController} from './native-player.js?v=20261224-recovery1';
+import {nativeMime,createNativeController} from './native-player.js?v=20261225-buffer1';
 import {PlaybackNetworkError,recoverablePlaybackError,waitForIO,createRecoveringPlayer} from './video-recovery.js';
 // Authenticated, bounded random access. Never put OAuth tokens in a URL or persistent storage.
 export const CHUNK_SIZE=2*1024*1024;
@@ -6,6 +6,61 @@ function retryDelay(ms,signal){return new Promise((resolve,reject)=>{if(signal.a
 export function primeAudioContext(existing){try{const Ctx=globalThis.AudioContext||globalThis.webkitAudioContext;if(!Ctx)return null;const ctx=existing&&existing.state!=='closed'?existing:new Ctx();if(ctx.state!=='running')void ctx.resume().catch(()=>{});return ctx;}catch{return null;}}
 async function retryable(r){if([429,500,502,503,504].includes(r.status))return true;if(r.status!==403)return false;try{const error=await r.clone().json();return error?.error?.errors?.some(x=>/^(rateLimitExceeded|userRateLimitExceeded)$/.test(x.reason))===true;}catch{return false;}}
 
+// Bounded forward cache of authenticated compressed bytes, never decoded frames.
+const MIB=1024*1024,MAX_LOOKAHEAD=12*MIB;
+export function videoReadAheadBytes(size,duration){
+ const rate=Number(size)/Number(duration);
+ return Number.isFinite(rate)&&rate>0?Math.min(MAX_LOOKAHEAD,Math.max(3*MIB,Math.ceil(rate*8))):4*MIB;
+}
+function forwardCache({size,fetchChunk,chunkSize}){
+ let enabled=false,target=0,anchor=null,sequence=0,entries=[],pending=null,version=0,blocked=false;
+ const reset=()=>{version++;pending?.abort.abort();pending=null;entries=[];anchor=null;sequence=0;blocked=false;};
+ const contiguous=at=>{let end=at;for(const e of entries){if(e.start<=end&&e.end>end)end=e.end;else if(e.start>end)break;}return end;};
+ const find=at=>entries.find(e=>e.start<=at&&at<e.end);
+ function pump(){
+  if(!enabled||blocked||pending||anchor===null||sequence<2)return;
+  const start=contiguous(anchor),limit=Math.min(size,anchor+target);
+  if(start>=limit)return;
+  const end=Math.min(limit,start+chunkSize()),stamp=version,abort=new AbortController(),job={start,end,abort};
+  pending=job;
+  job.promise=Promise.resolve().then(()=>fetchChunk(start,end,abort.signal,true)).then(bytes=>{
+   if(enabled&&stamp===version&&!abort.signal.aborted&&end>anchor)entries.push({start,end,bytes});
+  },()=>{if(stamp===version)blocked=true;}).finally(()=>{
+   if(pending===job){pending=null;if(stamp===version)pump();}
+  });
+ }
+ async function read(start,end,signal){
+  if(!enabled)return fetchChunk(start,end,signal);
+  if(anchor!==null&&start!==anchor&&(start<anchor||start>contiguous(anchor)&&!(pending&&pending.start<=start&&start<pending.end)))reset();
+  const stamp=version;
+  let entry=find(start);
+  if(!entry&&pending&&pending.start<=start&&start<pending.end){
+   await pending.promise;if(signal.aborted)throw signal.reason||new DOMException('Cancelado','AbortError');entry=find(start);
+  }
+  const bytes=entry?entry.bytes.subarray(start-entry.start,Math.min(end,entry.end)-entry.start):await fetchChunk(start,end,signal);
+  if(signal.aborted)throw signal.reason||new DOMException('Cancelado','AbortError');
+  if(enabled&&stamp===version){
+   // A second demux worker may have finished a non-contiguous request while
+   // this read was in flight. Do not retain a second, disjoint cache window.
+   if(anchor!==null&&start!==anchor)reset();
+   sequence=start===anchor?sequence+1:1;
+   anchor=start+bytes.length;entries=entries.filter(e=>e.end>anchor);
+   blocked=false;pump();
+  }
+  return bytes;
+ }
+ return {read,enable(bytes){const next=Math.min(MAX_LOOKAHEAD,Math.max(0,Number(bytes)||0));if(enabled&&next===target)return;reset();target=next;enabled=target>0;},stop(){enabled=false;reset();},get bytes(){return enabled&&anchor!==null?contiguous(anchor)-anchor:0;},
+  async refill(minBytes,ms){
+   // Only wait on a real speculative download, never indefinitely or on
+   // the first playback. On cancellation, the current job settles and exits.
+   const deadline=performance.now()+ms,stamp=version;
+   while(enabled&&version===stamp&&pending&&this.bytes<minBytes&&performance.now()<deadline){
+    const remaining=deadline-performance.now();
+    let timer;await Promise.race([pending.promise,new Promise(resolve=>{timer=setTimeout(resolve,Math.max(1,remaining));})]);clearTimeout(timer);
+   }
+  }
+ };
+}
 export function driveRangeSource({id,size,getToken,signal,fetcher=fetch,onUnauthorized=()=>{},onNetworkProgress=()=>{},onNetworkRetry=()=>{},maxBytes=Infinity,maxRequests=Infinity,prefetchProfile='network',retryWait=retryDelay,headerTimeoutMs=15000,idleTimeoutMs=12000,now=()=>performance.now()}){
  if(!/^[\w-]{12,160}$/.test(id)||!Number.isSafeInteger(size)||size<=0)throw Error('El archivo no tiene un tamaño válido en Drive.');
  const abort=new AbortController();const stop=()=>abort.abort();if(signal?.aborted)stop();else signal?.addEventListener('abort',stop,{once:true});
@@ -13,9 +68,9 @@ export function driveRangeSource({id,size,getToken,signal,fetcher=fetch,onUnauth
  let totalBytes=0,totalRequests=0,rangeBytes=CHUNK_SIZE;
  const minRange=256*1024;
  const cancelResponse=r=>{try{void r?.body?.cancel().catch(()=>{});}catch{}};
- async function chunk(start,end,readSignal){
+ async function chunk(start,end,readSignal,speculative=false){
   const expected=end-start;if(totalBytes+expected>maxBytes)throw Error('Límite de datos para la miniatura.');totalBytes+=expected;
-  const attempts=maxBytes===Infinity?4:1;
+  const attempts=maxBytes===Infinity&&!speculative?4:1;
   for(let attempt=0;attempt<attempts;attempt++){
    if(readSignal.aborted)throw readSignal.reason||new DOMException('Cancelado','AbortError');
    if(++totalRequests>maxRequests)throw Error('Límite de solicitudes para la miniatura.');
@@ -61,13 +116,15 @@ export function driveRangeSource({id,size,getToken,signal,fetcher=fetch,onUnauth
    }
   }
  }
- return {getSize:()=>size,read(start,end){
+ const ahead=forwardCache({size,fetchChunk:chunk,chunkSize:()=>rangeBytes});
+ abort.signal.addEventListener('abort',()=>ahead.stop(),{once:true});
+ return {getSize:()=>size,enableReadAhead(bytes){if(maxBytes===Infinity&&maxRequests===Infinity&&!abort.signal.aborted)ahead.enable(bytes);},stopReadAhead(){ahead.stop();},refillReadAhead(bytes,ms){return ahead.refill(bytes,ms);},get readAheadBytes(){return ahead.bytes;},read(start,end){
   let at=start;const local=new AbortController(),cancel=()=>local.abort(abort.signal.reason);
   if(abort.signal.aborted)cancel();else abort.signal.addEventListener('abort',cancel,{once:true});
   const release=()=>abort.signal.removeEventListener('abort',cancel);
   return new ReadableStream({async pull(controller){
    if(at>=end){release();controller.close();return;}
-   try{const stop=Math.min(end,at+rangeBytes);const bytes=await chunk(at,stop,local.signal);if(local.signal.aborted)return;controller.enqueue(bytes);at=stop;if(at===end){release();controller.close();}}
+   try{const stop=Math.min(end,at+rangeBytes);const bytes=await ahead.read(at,stop,local.signal);if(local.signal.aborted)return;controller.enqueue(bytes);at+=bytes.length;if(at===end){release();controller.close();}}
    catch(err){release();if(!local.signal.aborted||abort.signal.aborted)try{controller.error(err);}catch{}}
   },cancel(){release();local.abort();}});
  },dispose:()=>{signal?.removeEventListener('abort',stop);abort.abort();},maxCacheSize:24*1024*1024,prefetchProfile,handleUnhandledError:()=>{}};
@@ -169,7 +226,7 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
  const current=()=>playing?clampTime(base+Math.max(0,presentationNow()-clockStart),duration):position;
  const active=g=>!disposed&&generation===g;
  function update(){if(!disposed)onUpdate({position:current(),duration,playing,loading,sync:diagnostics});}
- function stop(){position=current();generation++;playing=loading=false;cancelAnimationFrame(frameId);releasePlayback();releasePlayback=()=>{};for(const n of nodes)try{n.stop();}catch{}nodes.clear();for(const it of iterators)void it.return().catch(()=>{});iterators=[];update();}
+ function stop(keepAhead=false){position=current();if(!keepAhead)source.stopReadAhead();if(diagnostics)diagnostics={...diagnostics,readAheadBytes:source.readAheadBytes};generation++;playing=loading=false;cancelAnimationFrame(frameId);releasePlayback();releasePlayback=()=>{};for(const n of nodes)try{n.stop();}catch{}nodes.clear();for(const it of iterators)void it.return().catch(()=>{});iterators=[];update();}
  function draw(frame){if(!frame)return;try{
   if(canvas.width!==dimensions.width||canvas.height!==dimensions.height){canvas.width=dimensions.width;canvas.height=dimensions.height;}
   frame.drawWithFit(c,{fit:'contain'});
@@ -193,7 +250,7 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
     t.nativeSupported=!!t.mime&&MediaSource.isTypeSupported(t.mime);
    }
    if(disposed||signal?.aborted||currentQuality!=='original'||!tracks[selected].nativeSupported)return false;
-   native=createNativeController({mb,video,tracks,selected,media:nativeElement,first,duration,startAt:position,mime:tracks[selected].mime,signal,onUpdate,onStatus,onEnded,
+   native=createNativeController({mb,video,tracks,selected,media:nativeElement,first,duration,bytesPerSecond:item.size/duration,startAt:position,mime:tracks[selected].mime,signal,onUpdate,onStatus,onEnded,
     onTracks,onFailure:(err,p,resume)=>{if(disposed||!native)return;if(recoverablePlaybackError(err)){deactivateNative(p);onError(err.message,err);return;}nativeAllowed=false;deactivateNative(p);onStatus('Motor nativo no disponible. Recuperando con el reproductor compatible…');if(resume)void play();}});
    native.setVolume(volume);canvas.hidden=true;nativeElement.hidden=false;onMode('native');return true;
   }catch{return false;}
@@ -222,6 +279,7 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
   try{
    if(audioSink){if(!ctx)ctx=primeAudioContext();if(!ctx)throw Error('Audio no disponible en este navegador.');if(!gain){gain=ctx.createGain();gain.gain.value=volume;gain.connect(ctx.destination);}if(ctx.state!=='running'){await Promise.race([ctx.resume(),delay(1400)]);if(ctx.state!=='running')throw Error('Toca reproducir para activar el audio.');}}
    if(!active(g))return;
+   source.enableReadAhead(videoReadAheadBytes(item.size,duration));
    const timestamp=first+position,vi=videoSink.samples(timestamp),ai=audioSink?.buffers(timestamp);iterators=[vi,...(ai?[ai]:[])];
    // Warm both decoders before starting the clock. Buffers and decoded frames
    // stay bounded even when the network is fast or playback is paused.
@@ -241,6 +299,9 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
     (async()=>{if(!ai)return;while(active(g)&&audioQueue.length<24){const r=await ai.next();if(!active(g))return;if(r.done){audioDone=true;break;}audioQueue.push(r.value);if(r.value.timestamp+r.value.buffer.duration>=timestamp+.3)break;}})()
    ]);
    if(!active(g))return;
+   // After starvation only, try to rebuild a small reserve of compressed data
+   // before running the common clock again. No decoded-frame explosion.
+   if(bufferRetries>0){onStatus('Acumulando datos antes de continuar…');await source.refillReadAhead(Math.min(4*MIB,Math.ceil(item.size/duration*3)),2500);if(!active(g))return;}
    if(!queue.length)throw Error('No se encontraron más fotogramas.');
    const initial=takeDueFrame(queue,timestamp);if(initial)present(initial);
    const soundOffset=ai?syncDelay:0;
@@ -248,8 +309,8 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
    function bufferWarning(){
     if(!active(g))return;
     const p=clampTime(Math.max(base,Math.min(current(),audioEnd-first+soundOffset,displayedThrough()-first)-.04),duration);
-    stop();position=p;
-    if(bufferRetries>=2){update();onError('No hay suficientes datos para mantener audio e imagen sincronizados.',new PlaybackNetworkError('Búfer insuficiente para continuar.'));return;}
+    stop(true);position=p;
+    if(bufferRetries>=2){source.stopReadAhead();update();onError('No hay suficientes datos para mantener audio e imagen sincronizados.',new PlaybackNetworkError('Búfer insuficiente para continuar.'));return;}
     bufferRetries++;recoveries++;const retry=generation;loading=true;onStatus('Sincronizando audio y vídeo…');update();
     void delay(650*bufferRetries).then(()=>{if(active(retry)){loading=false;void play();}});
    }
@@ -289,8 +350,8 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
     const due=takeDueFrame(queue,time+DISPLAY_LEAD);
     if(due){droppedFrames+=Math.max(0,dueCount-1);present(due);}
     const lag=Math.max(0,time-displayedThrough());
-    if(audioClock)diagnostics={videoCodec,audioCodec:tracks[selected]?.codec||'',position:positionNow,frameTime:shownTime===null?null:shownTime-first,
-      lagMs:Math.round(lag*1000),latencyMs:Math.round(audioClock.latency*1000),droppedFrames,recoveries,renderedAheadMs:Math.round((audioEnd-time+soundOffset)*1000),quality:currentQuality};
+    diagnostics={videoCodec,audioCodec:tracks[selected]?.codec||'',position:positionNow,frameTime:shownTime===null?null:shownTime-first,
+      lagMs:Math.round(lag*1000),latencyMs:Math.round((audioClock?.latency||0)*1000),droppedFrames,recoveries,renderedAheadMs:ai?Math.max(0,Math.round((audioEnd-time+soundOffset)*1000)):0,readAheadBytes:source.readAheadBytes,quality:currentQuality};
     if(positionNow>=duration-.04&&presentationNow()-clockStart>=duration-base+Math.max(0,soundOffset)-.01){stop();position=duration;onStatus('Reproducción terminada');update();onEnded();return;}
     if(positionNow-base>12)bufferRetries=0;
     if((!audioDone&&time-soundOffset>audioEnd+AUDIO_REBUFFER_LAG)||(!(videoDone&&!queue.length)&&(lag>VIDEO_REBUFFER_LAG||time>videoEnd+VIDEO_REBUFFER_LAG))){bufferWarning();return;}
