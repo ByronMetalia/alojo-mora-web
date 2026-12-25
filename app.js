@@ -142,12 +142,12 @@ let section='books',mediaSections={books:[],movies:[],series:[],music:[]},sectio
 let masterViews=collectMasterViews([]),masterScans=[],masterGeneration=0,masterPaintTimer=0,masterExportBusy=false,masterScanFailed=false;
 const masterData=new Map();
 const autoConfig=new Map(),autoLast=new Map(),autoMessages=new Map();
-let publishToken='',publishExpiry=0,publishAccount='',publishBusy=false,publishAuthBusy=false,publishGeneration=0,pickerLoading=null;
+let publishToken='',publishExpiry=0,publishAccount='',publishBusy=false,publishAuthBusy=false,publishGeneration=0,pickerLoading=null,pickerSession=null;
 const publishValid=()=>connected()&&publishAccount===permissionId&&!!publishToken&&Date.now()<publishExpiry;
 const autoFolder=()=>masterScans.filter(x=>canPublishMaster(x.info))[Number($('masterFolder').value)];
 const autoKey=(ns,id)=>ns+'master-auto:'+id;
 const publishReady=()=>!document.hidden&&!videoItem&&!pendingVideoConnection&&!musicUI?.player.snapshot().loading&&!musicUI?.player.snapshot().playing;
-function resetAuto(){publishGeneration++;publishToken='';publishExpiry=0;publishAccount='';publishBusy=false;publishAuthBusy=false;autoConfig.clear();autoLast.clear();autoMessages.clear();}
+function resetAuto(){publishGeneration++;pickerSession?.close();publishToken='';publishExpiry=0;publishAccount='';publishBusy=false;publishAuthBusy=false;autoConfig.clear();autoLast.clear();autoMessages.clear();}
 async function restoreAuto(folders,stamp,ns){
  if(!remembered)return;
  for(const ctx of folders){
@@ -164,10 +164,11 @@ async function saveAuto(ctx,config,stamp,ns){
 function paintAuto(){
  const ctx=autoFolder(),enabled=!!ctx&&autoConfig.get(ctx.folderId)?.enabled===true,valid=publishValid();
  $('masterAuto').textContent=enabled?(valid?'Publicar ahora':'Renovar autorización'):'Activar publicación automática';
- $('masterAuto').disabled=!ctx||!connected()||syncing||masterExportBusy||publishBusy||publishAuthBusy;
+ $('masterAuto').disabled=!ctx||!connected()||syncing||masterExportBusy||publishBusy||publishAuthBusy||!!pickerSession;
  $('masterAutoStop').hidden=!enabled;
- $('masterAutoStop').disabled=publishAuthBusy;
- $('masterPicker').disabled=!ctx||!valid||publishBusy||publishAuthBusy;
+ $('masterAutoStop').disabled=publishAuthBusy||!!pickerSession;
+ $('masterPicker').disabled=!ctx||!valid||publishBusy||publishAuthBusy||!!pickerSession;
+ $('masterPicker').textContent=pickerSession?'Abriendo selector de Google…':'Autorizar carpeta en Google';
  $('masterAutoStatus').textContent=ctx?(autoMessages.get(ctx.folderId)||(enabled?(valid?'Publicación automática activa mientras la app esté conectada.':'Publicación configurada. Renueva el permiso de escritura para continuar.'):'Publicación automática desactivada. Solo se subirán fichas y portadas generadas.')):'Selecciona una sección.';
 }
 async function scopedWrite(method,path,params={},body,session){
@@ -364,7 +365,7 @@ function legacyApproval(ctx,prior,reset=false){
  return {approved,added};
 }
 async function runAutoPublisher(forceCtx=null){
- if(publishBusy||publishAuthBusy||masterExportBusy||syncing||!publishValid()||!publishReady())return;
+ if(publishBusy||publishAuthBusy||pickerSession||masterExportBusy||syncing||!publishValid()||!publishReady())return;
  const now=Date.now(),list=forceCtx?[forceCtx]:masterScans.filter(x=>canPublishMaster(x.info)&&autoConfig.get(x.folderId)?.enabled&&now-(autoLast.get(x.folderId)||0)>=SYNC_INTERVAL);
  if(!list.length)return;
  const stamp=epoch,ns=namespace,generation=publishGeneration,scanGeneration=masterGeneration;
@@ -395,7 +396,7 @@ async function runAutoPublisher(forceCtx=null){
 }
 $('masterFolder').onchange=paintAuto;
 $('masterAuto').onclick=async()=>{
- const ctx=autoFolder();if(!ctx||!connected()||syncing||publishBusy||publishAuthBusy)return;
+ const ctx=autoFolder();if(!ctx||!connected()||syncing||publishBusy||publishAuthBusy||pickerSession)return;
  const stamp=epoch,ns=namespace;
  try{
   let config=autoConfig.get(ctx.folderId);
@@ -418,29 +419,68 @@ $('masterAutoStop').onclick=async()=>{
  autoMessages.set(ctx.folderId,'Publicación automática pausada.');paintAuto();
 };
 function loadPicker(){
- if(window.google?.picker)return Promise.resolve();
+ if(window.google?.picker?.PickerBuilder)return Promise.resolve();
  if(pickerLoading)return pickerLoading;
  pickerLoading=new Promise((resolve,reject)=>{
-  const load=()=>{try{window.gapi.load('picker',{callback:resolve,onerror:()=>reject(Error('Google Picker no se pudo cargar.')),timeout:10000,ontimeout:()=>reject(Error('Google Picker no respondió.'))});}catch(e){reject(e);}};
-  if(window.gapi)load();else{const script=document.createElement('script');script.src='https://apis.google.com/js/api.js';script.async=true;script.onload=load;script.onerror=()=>reject(Error('No se pudo cargar el selector de Google.'));document.head.appendChild(script);}
- }).catch(e=>{pickerLoading=null;throw e;});return pickerLoading;
+  let script,settled=false;
+  const finish=(error)=>{if(settled)return;settled=true;clearTimeout(timer);if(error){script?.remove();reject(error);}else resolve();};
+  const timer=setTimeout(()=>finish(Error('Google Picker no respondió. Comprueba tu conexión y vuelve a intentarlo.')),15000);
+  const load=()=>{if(settled)return;try{window.gapi.load('picker',{callback:()=>finish(window.google?.picker?.PickerBuilder?null:Error('El selector de Google no terminó de cargar.')),onerror:()=>finish(Error('Google Picker no se pudo cargar.')),timeout:10000,ontimeout:()=>finish(Error('Google Picker no respondió.'))});}catch{finish(Error('No se pudo iniciar el selector de Google.'));}};
+  if(window.gapi)load();else{script=document.createElement('script');script.src='https://apis.google.com/js/api.js';script.async=true;script.onload=load;script.onerror=()=>finish(Error('No se pudo cargar el selector de Google. Comprueba la conexión e inténtalo de nuevo.'));document.head.appendChild(script);}
+ }).finally(()=>{pickerLoading=null;});return pickerLoading;
 }
 $('masterPicker').onclick=async()=>{
- const ctx=autoFolder();if(!ctx||!publishValid())return;
+ const ctx=autoFolder();if(!ctx||!publishValid()||pickerSession||publishBusy||publishAuthBusy)return;
  const key=$('masterPickerKey').value.trim(),project=$('masterPickerProject').value.trim();
  if(!/^AIza[\w-]{30,}$/.test(key)||!/^\d{6,}$/.test(project)){autoMessages.set(ctx.folderId,'Configura la clave de Google Picker y el número del proyecto actual.');paintAuto();return;}
- const stamp=epoch,generation=publishGeneration;
+ const stamp=epoch,generation=publishGeneration,label=SECTIONS[ctx.section],returnKey=navCurrent?.parent;
+ let picker,timer,finished=false,closedManage=false;
+ const session={close(){finished=true;clearTimeout(timer);if(pickerSession===session)pickerSession=null;try{picker?.setVisible(false);}catch{}}};
+ pickerSession=session;
+ const current=()=>pickerSession===session&&stamp===epoch&&generation===publishGeneration&&publishValid();
+ const message=text=>{autoMessages.set(ctx.folderId,text);paintAuto();toast(text);};
+ const conclude=text=>{
+  if(pickerSession!==session)return;
+  session.close();
+  if(stamp!==epoch||generation!==publishGeneration)return;
+  message(text);
+  // Picker is an iframe outside the native modal's top layer. Restore settings
+  // only if the user is still on the screen we left, never over another screen.
+  if(closedManage&&!document.hidden&&!$('manage').open&&!navPending&&navCurrent?.key===returnKey)manage();
+ };
+ message('Cargando el selector de Google…');
  try{
-  await loadPicker();if(stamp!==epoch||generation!==publishGeneration||!publishValid())return;
+  try{await loadPicker();}catch(e){conclude(e.message||'No se pudo cargar el selector de Google.');return;}if(!current()){conclude('La autorización de escritura venció. Renuévala y vuelve a intentarlo.');return;}
   const p=google.picker,view=()=>new p.DocsView(p.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true).setMode(p.DocsViewMode.LIST);
-  const builder=new p.PickerBuilder().addView(view()).setOAuthToken(publishToken).setDeveloperKey(key).setAppId(project).setOrigin(location.origin).setCallback(async data=>{
-   if(stamp!==epoch||generation!==publishGeneration||!publishValid()||data.action!==p.Action.PICKED)return;
-   if(data.docs?.length!==1||data.docs[0].id!==ctx.folderId){autoMessages.set(ctx.folderId,'Selecciona exactamente la carpeta de '+SECTIONS[ctx.section]+'.');toast('La carpeta seleccionada no coincide.');return;}
-   toast('Carpeta autorizada. Publicando catálogo…');await runAutoPublisher(ctx);
+  const builder=new p.PickerBuilder().addView(view()).setOAuthToken(publishToken).setDeveloperKey(key).setAppId(project).setOrigin(location.origin).setTitle('Selecciona la carpeta de '+label).setCallback(async data=>{
+   if(finished||pickerSession!==session)return;
+   if(!current()){conclude('La autorización de escritura venció. Renuévala y vuelve a intentarlo.');return;}
+   if(data.action===p.Action.CANCEL){conclude('Selección cancelada. No se autorizó ninguna carpeta.');return;}
+   if(data.action===p.Action.ERROR){conclude('Google Picker informó un error. Comprueba la clave restringida y el proyecto de Google Cloud.');return;}
+   if(data.action!==p.Action.PICKED)return;
+   finished=true;clearTimeout(timer);
+   if(data.docs?.length!==1||data.docs[0].id!==ctx.folderId){conclude('Selecciona exactamente la carpeta de '+label+'.');return;}
+   message('Comprobando el permiso de escritura de '+label+'…');
+   try{
+    const info=await scopedWrite('GET','files/'+ctx.folderId,{supportsAllDrives:'true',fields:'id,mimeType,capabilities(canAddChildren)'},undefined,{stamp,generation});
+    if(!current()){conclude('La autorización de escritura venció. Renuévala y vuelve a intentarlo.');return;}
+    if(info?.id!==ctx.folderId||info.mimeType!=='application/vnd.google-apps.folder'||info.capabilities?.canAddChildren!==true)throw Error('Drive no confirmó el permiso para añadir archivos.');
+    const liveCtx=masterScans.find(x=>x.folderId===ctx.folderId&&canPublishMaster(x.info));
+    if(!liveCtx)throw Error('Actualiza el catálogo para verificar la carpeta nuevamente.');
+    const enabled=autoConfig.get(ctx.folderId)?.enabled===true;
+    autoLast.delete(ctx.folderId);
+    conclude(enabled?'Carpeta autorizada. Publicación pendiente…':'Carpeta autorizada. Activa la publicación automática para continuar.');
+    if(enabled)await runAutoPublisher(liveCtx);
+   }catch(e){conclude('Google seleccionó la carpeta, pero Drive no confirmó la escritura. '+(e.message||'Inténtalo nuevamente.'));}
   });
   const shared=view();if(typeof shared.setEnableDrives==='function')builder.addView(shared.setEnableDrives(true));
-  navBack();builder.build().setVisible(true);
- }catch(e){if(stamp===epoch){autoMessages.set(ctx.folderId,e.message);paintAuto();}}
+  picker=builder.build();
+  // Close synchronously before displaying Picker (history.back is asynchronous).
+  if($('manage').open){$('manage').close();closedManage=true;navBack();}
+  message('Selecciona la carpeta de '+label+' en Google Drive.');
+  timer=setTimeout(()=>conclude('El selector de Google no completó la selección. Vuelve a intentarlo.'),180000);
+  picker.setVisible(true);
+ }catch{conclude('No se pudo abrir Google Picker. Comprueba la conexión y vuelve a intentarlo.');}
 };
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').hidden=true,3500)}
 function status(s){$('loginStatus').textContent=s}
