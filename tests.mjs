@@ -371,7 +371,7 @@ test('PWA CSP permits local blob audio and media sources without permitting exte
  const {readFile}=await import('node:fs/promises'),html=await readFile(new URL('./index.html',import.meta.url),'utf8');
  const policy=html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1];assert(policy);
  const directives=new Map(policy.split(';').map(d=>d.trim().split(/\s+/)).filter(([k])=>k).map(([k,...v])=>[k,v]));
- assert.deepEqual(directives.get('frame-src'),['https://accounts.google.com','https://www.youtube-nocookie.com']);assert.deepEqual(directives.get('media-src'),["'self'",'blob:']);assert.deepEqual(directives.get('object-src'),["'none'"]);assert(!directives.get('script-src').includes('blob:'));
+ assert.deepEqual(directives.get('frame-src'),['https://accounts.google.com','https://apis.google.com','https://docs.google.com','https://www.youtube-nocookie.com']);assert.deepEqual(directives.get('media-src'),["'self'",'blob:']);assert.deepEqual(directives.get('object-src'),["'none'"]);assert(!directives.get('script-src').includes('blob:'));
 });
 
 test('WAV and mislabeled WAP are indexed and valid PCM WAVE is served as audio/wav',async()=>{

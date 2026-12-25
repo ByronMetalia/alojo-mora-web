@@ -513,13 +513,24 @@ test('master access shows a reason when offline or unverified and updates an ope
  }
 });
 
-test('administrator activates automatic publishing using separate in-memory drive.file permission',async()=>{
+test('Google Picker script and iframe are allowed by the production CSP without wildcard origins',async()=>{
+ const html=await readFile(new URL('./index.html',import.meta.url),'utf8');
+ const csp=html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+ const policy=Object.fromEntries(csp.split(';').map(d=>{const [name,...sources]=d.trim().split(/\s+/);return [name,sources]}));
+ assert(policy['script-src'].includes('https://apis.google.com'));
+ assert(policy['frame-src'].includes('https://docs.google.com'));
+ assert(policy['frame-src'].includes('https://apis.google.com'));
+ assert(!policy['script-src'].includes('*')&&!policy['script-src'].includes("'unsafe-inline'")&&!policy['script-src'].includes("'unsafe-eval'"));
+ assert(!policy['frame-src'].includes('*'));
+ assert.match(html,/name="referrer" content="no-referrer"/);
+});
+test('administrator activates limited publishing, recovers Picker denial and selects the exact folder',async()=>{
  storage.clear();persisted.clear();extra=false;
  const dir=dirs.find(x=>x.id===books),old=files[books],oldAccount=account,id='BOOK_TEST_FILE_12345',modifiedTime='2026-12-24T10:00:00.000Z',generatedId='GENERATED_MANIFEST_TEST_12345',scope='https://www.googleapis.com/auth/drive.file';
  account='AUTO_OWNER_TEST';Object.assign(dir,{ownedByMe:true,capabilities:{canEdit:true,canAddChildren:true}});
  files[books]=[{id,name:'Libro de prueba.pdf',mimeType:'application/pdf',size:'500',modifiedTime,parents:[books]}];
  persisted.set('user:'+account+':'+books+':book:'+id+':'+modifiedTime,{title:'Mi ficha automática',author:'Autor de prueba',manual:true});
- const originalConfirm=globalThis.confirm,originalNow=Date.now;let generated=null,raw='',writes=0,requested=[];
+ const originalConfirm=globalThis.confirm,originalNow=Date.now;let generated=null,raw='',writes=0,requested=[],folderGranted=false,callback=null;
  try{
   await boot(books);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer)&&!el('addBtn').disabled);
   document.hidden=false;globalThis.confirm=()=>true;
@@ -528,7 +539,7 @@ test('administrator activates automatic publishing using separate in-memory driv
   globalThis.fetch=async(url,opts={})=>{
    const u=new URL(url),verb=opts.method||'GET',isWriter=opts.headers?.Authorization==='Bearer PUBLISH_TOKEN_TEST_NOT_PERSISTED';
    if(u.pathname.endsWith('/about')&&isWriter)return new Response(JSON.stringify({user:{permissionId:account}}));
-   if(u.pathname.endsWith('/files/'+books)&&isWriter)return new Response(JSON.stringify(dir));
+   if(u.pathname.endsWith('/files/'+books)&&isWriter)return folderGranted?new Response(JSON.stringify(dir)):new Response('{}',{status:403});
    if(u.pathname==='/upload/drive/v3/files'&&verb==='POST'){
     assert(isWriter);assert.equal(u.searchParams.get('uploadType'),'multipart');writes++;
     const text=await opts.body.text(),start=text.indexOf('\r\n\r\n'),boundary=opts.body.type.split('boundary=')[1],mdEnd=text.indexOf('\r\n--'+boundary,start+4),dataStart=text.indexOf('\r\n\r\n',mdEnd)+4,end=text.lastIndexOf('\r\n--'+boundary);
@@ -546,6 +557,28 @@ test('administrator activates automatic publishing using separate in-memory driv
   };
   el('profileBtn').onclick();el('masterFolder').value='0';await el('masterAuto').onclick();
   assert.equal(requested.length,1);assert.equal(requested[0].scope,scope);assert.equal(requested[0].include_granted_scopes,false);
+  assert.equal(writes,0);assert.match(el('masterAutoStatus').textContent,/Drive aún no autorizó/);
+  el('masterPickerProject').value='1234567890';el('masterPickerKey').value='AIza'+'a'.repeat(35);
+  // Provider load failure must be visible and retryable, without losing settings.
+  window.gapi={load(name,opts){assert.equal(name,'picker');opts.onerror();}};
+  await el('masterPicker').onclick();
+  assert.match(el('masterAutoStatus').textContent,/no se pudo cargar/);assert(!el('masterPicker').disabled);
+  class DocsView{setIncludeFolders(){return this;}setSelectFolderEnabled(){return this;}setMode(){return this;}setEnableDrives(){return this;}}
+  class PickerBuilder{
+   addView(){return this;}setOAuthToken(token){assert.equal(token,'PUBLISH_TOKEN_TEST_NOT_PERSISTED');return this;}
+   setDeveloperKey(){return this;}setAppId(){return this;}setOrigin(origin){assert.equal(origin,location.origin);return this;}setTitle(){return this;}
+   setCallback(fn){callback=fn;return this;}build(){return {setVisible(v){if(v)assert.equal(el('manage').open,false,'native modal must not cover Picker');}};}
+  }
+  window.gapi.load=(name,opts)=>{assert.equal(name,'picker');google.picker={DocsView,PickerBuilder,ViewId:{FOLDERS:'folders'},DocsViewMode:{LIST:'list'},Action:{CANCEL:'cancel',PICKED:'picked',ERROR:'error'}};opts.callback();};
+  await el('masterPicker').onclick();assert.match(el('masterAutoStatus').textContent,/Selecciona la carpeta/);
+  await callback({action:'cancel'});assert.match(el('masterAutoStatus').textContent,/cancelada/);assert(el('manage').open);
+  await el('masterPicker').onclick();await callback({action:'error'});assert.match(el('masterAutoStatus').textContent,/informó un error/);
+  await el('masterPicker').onclick();await callback({action:'picked',docs:[{id:root}]});
+  assert.match(el('masterAutoStatus').textContent,/exactamente/);assert.equal(writes,0);
+  await el('masterPicker').onclick();await callback({action:'picked',docs:[{id:books}]});
+  assert.match(el('masterAutoStatus').textContent,/Drive no confirmó la escritura/);assert.equal(writes,0);
+  folderGranted=true;
+  await el('masterPicker').onclick();await callback({action:'picked',docs:[{id:books}]});
   assert.equal(writes,1);assert.equal(JSON.parse(raw).entries[0].metadata.title,'Mi ficha automática');
   assert.match(el('masterAutoStatus').textContent,/Catálogo publicado/);
   await el('masterAuto').onclick();assert.equal(writes,1);assert.match(el('masterAutoStatus').textContent,/Catálogo al día/);
