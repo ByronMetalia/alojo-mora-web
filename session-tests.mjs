@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 const root='MEDIA_TEST_FOLDER_12345',books='BOOKS_TEST_FOLDER_12345',movie='MOVIES_TEST_FOLDER_12345',series='SERIES_TEST_FOLDER_12345',music='MUSIC_TEST_FOLDER_12345';
 const folder=(id,name,parents=[])=>({id,name,parents,mimeType:'application/vnd.google-apps.folder'}),dirs=[folder(root,'Media'),folder(books,'Libros',[root]),folder(movie,'Películas',[root]),folder(series,'Series',[root]),folder(music,'Música',[root])];
 const files={[root]:dirs.slice(1),[books]:[{id:'BOOK_TEST_FILE_12345',name:'Libro de prueba.pdf',mimeType:'application/pdf'}],[movie]:[],[series]:[],[music]:[]};
-const persisted=new Map(),storage=new Map();let network=[],prompts=[],extra=false,account='TEST_USER_1234',authCalls=0,run=0,nodes;
+const persisted=new Map(),storage=new Map();let network=[],prompts=[],extra=false,account='TEST_USER_1234',authCalls=0,run=0,nodes,sessionScheduler;
 const pointer='alojo-remembered-catalog-v2';
 function el(id){if(!nodes.has(id))nodes.set(id,{id,value:'',textContent:'',innerHTML:'',hidden:['appShell','overlay','videoPlayer','videoEpisodesPanel','videoEpisodeBackdrop','videoSettingsPanel','videoSettingsBackdrop','videoIntro','videoNextPrompt'].includes(id),open:false,checked:id==='rememberDevice',dataset:{},style:{setProperty(k,v){this[k]=v;}},classList:{toggle(){},add(){},remove(){}},querySelectorAll(){return []},setAttribute(){},removeAttribute(){},addEventListener(){},replaceChildren(){this.innerHTML=''},showModal(){this.open=true},close(){this.open=false}});return nodes.get(id)}
 function fakeDB(){return {transaction(){const tx={};tx.objectStore=()=>({get:k=>{const req={};queueMicrotask(()=>{req.result=structuredClone(persisted.get(k));req.onsuccess?.()});return req},put:(v,k)=>{persisted.set(k,structuredClone(v));queueMicrotask(()=>tx.oncomplete?.())},openCursor:()=>{const req={},keys=[...persisted.keys()];let i=0;function next(){queueMicrotask(()=>{const k=keys[i++];req.result=k===undefined?null:{key:k,delete(){persisted.delete(k)},continue:next};req.onsuccess?.();if(!req.result)tx.oncomplete?.()})}next();return req}});return tx}}}
@@ -13,7 +13,7 @@ async function boot(chosen='',mockPlayer=false){
  nodes=new Map();const docListeners=new Map();globalThis.document={hidden:true,fullscreenElement:null,getElementById:el,querySelector:el,querySelectorAll(){return []},addEventListener(name,fn){docListeners.set(name,fn)},dispatchEvent(e){docListeners.get(e.type)?.(e)}};const listeners=new Map(),entries=[null];let index=0;globalThis.window={addEventListener(name,fn){listeners.set(name,fn)},google:null,scrollY:0,scrollTo(){}};globalThis.location=new URL('https://test.example/'+(chosen?'#folder='+chosen:''));globalThis.history={get state(){return entries[index]},replaceState(v){entries[index]=structuredClone(v)},pushState(v){entries.splice(index+1);entries.push(structuredClone(v));index++},go(delta){const next=index+delta;if(next<0||next>=entries.length)return;index=next;listeners.get('popstate')?.({state:entries[index]})},back(){this.go(-1)}};globalThis.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};globalThis.indexedDB={open(){const req={};queueMicrotask(()=>{req.result=fakeDB();req.onsuccess?.()});return req}};globalThis.isSecureContext=false;const audioEvents=new Map();Object.assign(el('musicAudio'),{paused:true,currentTime:0,duration:120,src:'',addEventListener(n,fn){audioEvents.set(n,fn)},emit(n){audioEvents.get(n)?.()},pause(){this.paused=true;this.emit('pause')},play(){this.paused=false;this.emit('playing');return Promise.resolve()},load(){this.currentTime=0}});
  globalThis.google=window.google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:opts=>({requestAccessToken:config=>{prompts.push(config);authCalls++;return opts.callback({access_token:'NOT_PERSISTED_TOKEN',expires_in:3600})}})}}};
  globalThis.fetch=async raw=>{const u=new URL(raw);network.push(u.pathname);let body={};if(u.pathname.endsWith('/about'))body={user:{permissionId:account,emailAddress:'owner@example.test'}};else if(u.pathname.endsWith('/files')){const id=u.searchParams.get('q').match(/'([^']+)'/)[1];body={files:[...(files[id]||[]),...(extra&&id===movie?[{id:'MOVIE_TEST_FILE_12345',name:'Película de prueba.mp4',mimeType:'video/mp4'}]:[])]}}else if(u.pathname.includes('/drive/v3/files/'))body=dirs.find(x=>x.id===u.pathname.split('/').pop())||{};return new Response(JSON.stringify(body),{headers:{'content-type':'application/json'}})};
- const interval=globalThis.setInterval;globalThis.setInterval=()=>0;try{
+ const interval=globalThis.setInterval;globalThis.setInterval=(fn,ms)=>{if(ms===30000)sessionScheduler=fn;return 0;};try{
  if(mockPlayer){
    Object.assign(el('videoIntroMedia'),{play(){globalThis.playerEvents.push('intro');return Promise.resolve()},pause(){globalThis.playerEvents.push('intro-stop')},load(){}});
    const code=await readFile(new URL('./app.js',import.meta.url),'utf8');const fake=`
@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./master-catalog.js'","'"+new URL('./master-catalog.js',import.meta.url).href+"'").replace("'./master-cache.js'","'"+new URL('./master-cache.js',import.meta.url).href+"'").replace("'./master-drive.js?v=20261224-master-access1'","'"+new URL('./master-drive.js',import.meta.url).href+"'").replace("'./book-metadata.js?v=20261224-local3'","'"+new URL('./book-metadata.js',import.meta.url).href+"'").replace("'./tmdb.js?v=20261224-cinema2'","'"+new URL('./tmdb.js',import.meta.url).href+"'").replace("'./movie-metadata.js?v=20261224-tmdb1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261224-master1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261224-recovery1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261224-master-access1'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261224-tmdb1'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./master-catalog.js'","'"+new URL('./master-catalog.js',import.meta.url).href+"'").replace("'./master-cache.js'","'"+new URL('./master-cache.js',import.meta.url).href+"'") .replace("'./master-publish.js?v=20261224-auto1'","'"+new URL('./master-publish.js',import.meta.url).href+"'").replace("'./master-drive.js?v=20261224-auto1'","'"+new URL('./master-drive.js',import.meta.url).href+"'").replace("'./book-metadata.js?v=20261224-local3'","'"+new URL('./book-metadata.js',import.meta.url).href+"'").replace("'./tmdb.js?v=20261224-cinema2'","'"+new URL('./tmdb.js',import.meta.url).href+"'").replace("'./movie-metadata.js?v=20261224-tmdb1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261224-master1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261224-recovery1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261224-master-access1'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261224-tmdb1'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -510,5 +510,57 @@ test('master access shows a reason when offline or unverified and updates an ope
  }finally{
   for(const [k,v] of Object.entries(original))if(v===undefined)delete dir[k];else dir[k]=v;
   storage.clear();persisted.clear();
+ }
+});
+
+test('administrator activates automatic publishing using separate in-memory drive.file permission',async()=>{
+ storage.clear();persisted.clear();extra=false;
+ const dir=dirs.find(x=>x.id===books),old=files[books],oldAccount=account,id='BOOK_TEST_FILE_12345',modifiedTime='2026-12-24T10:00:00.000Z',generatedId='GENERATED_MANIFEST_TEST_12345',scope='https://www.googleapis.com/auth/drive.file';
+ account='AUTO_OWNER_TEST';Object.assign(dir,{ownedByMe:true,capabilities:{canEdit:true,canAddChildren:true}});
+ files[books]=[{id,name:'Libro de prueba.pdf',mimeType:'application/pdf',size:'500',modifiedTime,parents:[books]}];
+ persisted.set('user:'+account+':'+books+':book:'+id+':'+modifiedTime,{title:'Mi ficha automática',author:'Autor de prueba',manual:true});
+ const originalConfirm=globalThis.confirm,originalNow=Date.now;let generated=null,raw='',writes=0,requested=[];
+ try{
+  await boot(books);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer)&&!el('addBtn').disabled);
+  document.hidden=false;globalThis.confirm=()=>true;
+  const originalFetch=globalThis.fetch;
+  globalThis.google.accounts.oauth2.initTokenClient=opts=>({requestAccessToken(){requested.push(opts);return opts.callback({access_token:'PUBLISH_TOKEN_TEST_NOT_PERSISTED',scope,expires_in:3600});}});
+  globalThis.fetch=async(url,opts={})=>{
+   const u=new URL(url),verb=opts.method||'GET',isWriter=opts.headers?.Authorization==='Bearer PUBLISH_TOKEN_TEST_NOT_PERSISTED';
+   if(u.pathname.endsWith('/about')&&isWriter)return new Response(JSON.stringify({user:{permissionId:account}}));
+   if(u.pathname.endsWith('/files/'+books)&&isWriter)return new Response(JSON.stringify(dir));
+   if(u.pathname==='/upload/drive/v3/files'&&verb==='POST'){
+    assert(isWriter);assert.equal(u.searchParams.get('uploadType'),'multipart');writes++;
+    const text=await opts.body.text(),start=text.indexOf('\r\n\r\n'),boundary=opts.body.type.split('boundary=')[1],mdEnd=text.indexOf('\r\n--'+boundary,start+4),dataStart=text.indexOf('\r\n\r\n',mdEnd)+4,end=text.lastIndexOf('\r\n--'+boundary);
+    const m=JSON.parse(text.slice(start+4,mdEnd));raw=text.slice(dataStart,end);assert.equal(m.name,'alojo-catalogo-v1.json');assert.deepEqual(m.parents,[books]);
+    generated={...m,id:generatedId,size:String(new TextEncoder().encode(raw).length),isAppAuthorized:true,capabilities:{canEdit:true}};
+    return new Response(JSON.stringify(generated));
+   }
+   if(generated&&u.pathname==='/upload/drive/v3/files/'+generatedId&&verb==='PATCH'){
+    assert(isWriter);writes++;raw=await opts.body.text();generated.size=String(new TextEncoder().encode(raw).length);return new Response(JSON.stringify(generated));
+   }
+   if(generated&&u.pathname.endsWith('/files/'+generatedId)&&isWriter&&!u.searchParams.get('alt'))return new Response(JSON.stringify(generated));
+   if(generated&&u.pathname.endsWith('/files/'+generatedId)&&u.searchParams.get('alt')==='media')return new Response(raw);
+   if(generated&&u.pathname.endsWith('/files')&&u.searchParams.get('q')?.includes(books))return new Response(JSON.stringify({files:[...files[books],generated]}));
+   return originalFetch(url,opts);
+  };
+  el('profileBtn').onclick();el('masterFolder').value='0';await el('masterAuto').onclick();
+  assert.equal(requested.length,1);assert.equal(requested[0].scope,scope);assert.equal(requested[0].include_granted_scopes,false);
+  assert.equal(writes,1);assert.equal(JSON.parse(raw).entries[0].metadata.title,'Mi ficha automática');
+  assert.match(el('masterAutoStatus').textContent,/Catálogo publicado/);
+  await el('masterAuto').onclick();assert.equal(writes,1);assert.match(el('masterAutoStatus').textContent,/Catálogo al día/);
+  // No click or extra OAuth consent: the regular timer sees the new file,
+  // restores its existing fiche and then publishes an updated master.
+  const second='BOOK_TEST_SECOND_12345';
+  files[books].push({id:second,name:'Segundo libro.pdf',mimeType:'application/pdf',size:'600',modifiedTime,parents:[books]});
+  persisted.set('user:'+account+':'+books+':book:'+second+':'+modifiedTime,{title:'Segunda ficha automática',manual:true});
+  Date.now=()=>originalNow()+6*60*1000;
+  sessionScheduler();await until(()=>el('count-books').textContent==='2'&&!el('addBtn').disabled);
+  sessionScheduler();await until(()=>writes===2&&el('masterAutoStatus').textContent.includes('2 fichas'));
+  assert.equal(requested.length,1);assert.equal(JSON.parse(raw).entries.length,2);
+  assert(!JSON.stringify([...persisted,...storage]).includes('PUBLISH_TOKEN_TEST_NOT_PERSISTED'));
+  await el('masterAutoStop').onclick();assert.match(el('masterAutoStatus').textContent,/pausada/);
+ }finally{
+  globalThis.confirm=originalConfirm;Date.now=originalNow;files[books]=old;delete dir.ownedByMe;delete dir.capabilities;account=oldAccount;storage.clear();persisted.clear();
  }
 });
