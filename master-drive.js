@@ -5,9 +5,14 @@ const JSON_TYPES=new Set(['application/json','text/plain','application/octet-str
 const strictId=v=>typeof v==='string'&&validId(v);
 export function folderRole(info){
  if(info?.ownedByMe===true)return 'owner';
- if(info?.ownedByMe===false&&info?.capabilities?.canEdit===false)return 'reader';
+ const c=info?.capabilities;
+ // Shared drives have no individual owner. Only verified existing write capability
+ // on that folder permits preparing a local manifest; OAuth remains read-only.
+ if(strictId(info?.driveId)&&c?.canEdit===true&&c?.canAddChildren===true)return 'publisher';
+ if(c?.canEdit===false&&c?.canAddChildren!==true)return 'reader';
  return 'unknown';
 }
+export const canPublishMaster=info=>['owner','publisher'].includes(folderRole(info));
 const one=(rows,name)=>{const found=(rows||[]).filter(x=>x.name===name);return found.length===1?found[0]:null;};
 async function boundedBytes(response,max,expected){
  if(!response?.body?.getReader)throw Error('Respuesta privada inválida');
@@ -24,7 +29,7 @@ async function getBytes(request,file,max){
  return boundedBytes(r,max,Number(file.size));
 }
 export async function readMasterFolder(ctx,request){
- if(!['owner','reader'].includes(folderRole(ctx.info)))return null;
+ if(!canPublishMaster(ctx.info)&&folderRole(ctx.info)!=='reader')return null;
  const mf=one(ctx.children,MASTER_NAME);
  if(!mf||!JSON_TYPES.has(mf.mimeType))return null;
  const bytes=await getBytes(request,mf,MAX_JSON_BYTES);
