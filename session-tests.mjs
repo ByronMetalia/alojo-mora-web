@@ -522,7 +522,7 @@ test('Google Picker script and iframe are allowed by the production CSP without 
  assert(policy['frame-src'].includes('https://apis.google.com'));
  assert(!policy['script-src'].includes('*')&&!policy['script-src'].includes("'unsafe-inline'")&&!policy['script-src'].includes("'unsafe-eval'"));
  assert(!policy['frame-src'].includes('*'));
- assert.match(html,/name="referrer" content="no-referrer"/);
+ assert.match(html,/name="referrer" content="strict-origin"/);
 });
 test('administrator activates limited publishing, recovers Picker denial and selects the exact folder',async()=>{
  storage.clear();persisted.clear();extra=false;
