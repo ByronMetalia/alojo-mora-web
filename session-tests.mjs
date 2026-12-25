@@ -22,7 +22,7 @@ async function boot(chosen='',mockPlayer=false){
    export async function createEpisodeThumbnail(){return null;}
    export async function createVideoPlayer(opts){globalThis.playerEvents.push('prepare:'+opts.item.id);let playing=false,position=opts.startAt||2;globalThis.mockPosition=value=>{position=value;update();};globalThis.mockFinish=()=>{playing=false;position=100;update();opts.onEnded?.();};const update=()=>opts.onUpdate({duration:100,position,playing,loading:false});const showQuality=mode=>{const current=mode==='original'?{width:1920,height:1080}:mode==='480'?{width:854,height:480}:mode==='1080'?{width:1920,height:1080}:{width:1280,height:720};opts.onQuality({mode,original:{width:1920,height:1080},current});};showQuality(opts.quality);opts.onTracks([{index:0,label:'Español',supported:true},{index:1,label:'Inglés',supported:true}],0);update();return {get duration(){return 100},get position(){return position},get playing(){return playing},setVolume(){},setAudioDelay(value){globalThis.playerEvents.push('delay:'+value)},play(){globalThis.playerEvents.push('play:'+opts.item.id);playing=true;update()},pause(){playing=false;update()},dispose(){globalThis.playerEvents.push('dispose:'+opts.item.id)},seek(){},selectQuality(mode){globalThis.playerEvents.push('quality:'+mode);showQuality(mode);update()},selectAudio(index){globalThis.playerEvents.push('audio:'+index)}};}
    `;const url='data:text/javascript;base64,'+Buffer.from(fake).toString('base64');
-   const resolved=code.replace("'./master-catalog.js'","'"+new URL('./master-catalog.js',import.meta.url).href+"'").replace("'./master-cache.js'","'"+new URL('./master-cache.js',import.meta.url).href+"'").replace("'./master-drive.js'","'"+new URL('./master-drive.js',import.meta.url).href+"'").replace("'./book-metadata.js?v=20261224-local3'","'"+new URL('./book-metadata.js',import.meta.url).href+"'").replace("'./tmdb.js?v=20261224-cinema2'","'"+new URL('./tmdb.js',import.meta.url).href+"'").replace("'./movie-metadata.js?v=20261224-tmdb1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261224-master1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261224-recovery1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261224-master1'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261224-tmdb1'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
+   const resolved=code.replace("'./master-catalog.js'","'"+new URL('./master-catalog.js',import.meta.url).href+"'").replace("'./master-cache.js'","'"+new URL('./master-cache.js',import.meta.url).href+"'").replace("'./master-drive.js?v=20261224-master-access1'","'"+new URL('./master-drive.js',import.meta.url).href+"'").replace("'./book-metadata.js?v=20261224-local3'","'"+new URL('./book-metadata.js',import.meta.url).href+"'").replace("'./tmdb.js?v=20261224-cinema2'","'"+new URL('./tmdb.js',import.meta.url).href+"'").replace("'./movie-metadata.js?v=20261224-tmdb1'","'"+new URL('./movie-metadata.js',import.meta.url).href+"'").replace("'./music-ui.js?v=20261224-master1'","'"+new URL('./music-ui.js',import.meta.url).href+"'").replace("'./video-player.js?v=20261224-recovery1'","'"+url+"'").replace("'./config.js'","'"+new URL('./config.js',import.meta.url).href+"'").replace("'./library.js?v=20261224-master-access1'","'"+new URL('./library.js',import.meta.url).href+"'").replace("'./series-metadata.js?v=20261224-tmdb1'","'"+new URL('./series-metadata.js',import.meta.url).href+"'").replace("'./player-comfort.js?v=20261222-sync2'","'"+new URL('./player-comfort.js',import.meta.url).href+"'");
    await import('data:text/javascript;base64,'+Buffer.from(resolved+'\n// Mock run '+run++).toString('base64'));
  }else await import('./app.js?session-test='+run++);
  }finally{globalThis.setInterval=interval;}
@@ -482,4 +482,33 @@ test('owner can export an existing book fiche without exporting preferences or r
   const raw=archive.get('alojo-catalogo-v1.json');assert(raw);const d=JSON.parse(raw);assert.equal(d.section,'books');assert.equal(d.folderId,books);assert.equal(d.entries[0].metadata.title,'Mi ficha guardada');assert(!raw.includes('favorite'));assert(!raw.includes('DO_NOT_EXPORT'));
   assert.match(el('masterStatus').textContent,/1 fichas exportadas/);assert(!network.some(x=>x.includes('upload')));
  }finally{globalThis.setTimeout=oldTimer;files[books]=old;delete dir.ownedByMe;delete dir.capabilities;account=oldAccount;storage.clear();persisted.clear();}
+});
+
+test('master access shows a reason when offline or unverified and updates an open management dialog after a fresh shared-drive scan',async()=>{
+ storage.clear();persisted.clear();extra=false;
+ const dir=dirs.find(x=>x.id===books);
+ const original={ownedByMe:dir.ownedByMe,capabilities:dir.capabilities,driveId:dir.driveId};
+ try{
+  delete dir.ownedByMe;delete dir.capabilities;delete dir.driveId;
+  await boot(books);await el('loginBtn').onclick();await until(()=>el('login').hidden&&storage.has(pointer)&&!el('addBtn').disabled);
+  el('profileBtn').onclick();assert.equal(el('masterSettings').hidden,true);assert.equal(el('masterAccess').hidden,false);assert.match(el('masterAccessStatus').textContent,/propiedad no confirmada/);
+  history.back();
+  await boot();await until(()=>el('login').hidden&&!el('reconnectBtn').disabled);
+  el('profileBtn').onclick();assert.equal(el('masterAccess').hidden,false);assert.match(el('masterAccessStatus').textContent,/Catálogo guardado/);
+  // The account is a contributor to an actual shared drive, not an ordinary reader.
+  Object.assign(dir,{driveId:'SHARED_DRIVE_TEST_1234',capabilities:{canEdit:true,canAddChildren:true}});
+  el('masterVerify').onclick();
+  await until(()=>el('connectionText').textContent==='Conectado a Google Drive');
+  el('profileBtn').onclick();
+  await until(()=>!el('masterSettings').hidden&&!el('masterExport').disabled);
+  assert.equal(el('masterAccess').hidden,true);assert.match(el('masterFolder').innerHTML,/Libros/);
+  // A future downgrade must disable exporting after the next verification.
+  history.back();dir.capabilities={canEdit:false,canAddChildren:false};
+  el('addBtn').onclick();el('profileBtn').onclick();
+  await until(()=>!el('addBtn').disabled&&el('masterSettings').hidden);
+  assert.equal(el('masterAccess').hidden,false);assert.match(el('masterAccessStatus').textContent,/Libros: lector/);assert.equal(el('masterExport').disabled,true);
+ }finally{
+  for(const [k,v] of Object.entries(original))if(v===undefined)delete dir[k];else dir[k]=v;
+  storage.clear();persisted.clear();
+ }
 });
