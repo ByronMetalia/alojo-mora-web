@@ -5,7 +5,14 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const aborted=()=>new DOMException('Cancelado','AbortError');
 const check=signal=>{if(signal.aborted)throw aborted();};
 const MAX_PENDING_BYTES=64*1024*1024;
-const BUFFER_AHEAD=22,KEEP_BEHIND=20,START_AHEAD=3;
+const KEEP_BEHIND=20,START_AHEAD=3,REFILL_AHEAD=6;
+export function nativeBufferTarget(bytesPerSecond){
+ // Bound the desired compressed reserve instead of filling Safari indefinitely.
+ const rate=Number(bytesPerSecond);
+ return Number.isFinite(rate)&&rate>0?Math.max(8,Math.min(40,48*1024*1024/rate)):32;
+}
+
+export const nativeRefillTarget=(previous,repeated,target)=>Math.min(target,repeated?Math.min(15,previous+3):REFILL_AHEAD);
 
 export function nativeMime(videoCodec,audioCodec){
  if(!/^avc[13]\.[0-9a-f]{6}$/i.test(videoCodec||'')||!/^mp4a\.40\.\d+$/i.test(audioCodec||''))return '';
@@ -75,8 +82,9 @@ export async function remuxAvcAac({mb,video,audio,first,startAt,signal,onBytes,w
 
 // Manage one streaming session at a time. Unbuffered seeks restart from the
 // nearest earlier keyframe (and matching AAC packet), not from the whole file.
-export function createNativeController({mb,video,tracks,selected,media,first,duration,startAt=0,mime,onUpdate,onStatus,onEnded,onFailure,onTracks,signal}){
- let position=Math.min(Math.max(0,startAt),duration),wanted=false,loading=false,disposed=false,session=null,volume=1,trackIndex=selected,frameTime=null,frameCallback=0,failed=false,refillTarget=START_AHEAD,lastStall=null;
+export function createNativeController({mb,video,tracks,selected,media,first,duration,bytesPerSecond,startAt=0,mime,onUpdate,onStatus,onEnded,onFailure,onTracks,signal}){
+ let position=Math.min(Math.max(0,startAt),duration),wanted=false,loading=false,disposed=false,session=null,volume=1,trackIndex=selected,frameTime=null,frameCallback=0,failed=false,refillTarget=REFILL_AHEAD,lastStall=null,lastBufferReport=0;
+ const targetAhead=nativeBufferTarget(bytesPerSecond);
  const clamp=p=>Math.max(0,Math.min(duration,Number(p)||0));
  const valid=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  const current=()=>session?.started?clamp(media.currentTime):position;
@@ -135,11 +143,13 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
      s.started=true;media.currentTime=ready?s.at:firstRange;playFrames(s);loading=wanted;report();if(wanted)void requestPlay(s);
     }
     resumeRefill();
+    // Timeupdate stops while stalled; report real MSE progress on new fragments.
+    if(!s.started||loading||performance.now()-lastBufferReport>=250){lastBufferReport=performance.now();report();}
    };
    const waitDemand=async()=>{
     while(valid(s)&&s.started){
      const range=bufferedRange(sb.buffered,media.currentTime);
-     if(!range||range.end-media.currentTime<BUFFER_AHEAD)return;
+     if(!range||range.end-media.currentTime<targetAhead)return;
      await pause(150);
     }
     check(sg);
@@ -154,12 +164,23 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
    // buffer it is requested again. Never bypass autoplay restrictions.
   }catch(err){if(valid(s))fail(err);}
  }
- function eventUpdate(){if(!session||disposed)return;if(session.started)position=current();if(lastStall!==null&&!loading&&position-lastStall>=30){refillTarget=START_AHEAD;lastStall=null;}report();}
+ function refill(){
+  const s=session;if(!wanted||!s?.started||s.finished||s.refilling||current()>=duration-.2)return;
+  const p=current();
+  refillTarget=nativeRefillTarget(refillTarget,lastStall!==null&&p-lastStall<30,targetAhead);
+  lastStall=p;s.refilling=true;loading=true;media.pause();
+  onStatus('Red lenta · acumulando búfer de vídeo y audio…');
+ }
+ function eventUpdate(){
+  if(!session||disposed)return;if(session.started)position=current();
+  if(lastStall!==null&&!loading&&position-lastStall>=60){refillTarget=REFILL_AHEAD;lastStall=null;}
+  report();
+ }
  const listeners={
   timeupdate:eventUpdate,playing(){if(!session||!wanted)return;if(!session.started){media.pause();loading=true;eventUpdate();return;}loading=false;onStatus('Reproduciendo · motor nativo');eventUpdate();},
-  waiting(){if(wanted){loading=true;if(session?.started&&!session.finished&&current()<duration-.2){if(!session.refilling){const p=current();if(lastStall!==null&&p-lastStall<20)refillTarget=Math.min(12,refillTarget+2);else refillTarget=START_AHEAD;lastStall=p;session.refilling=true;media.pause();}onStatus('Conexión lenta · recargando búfer de vídeo…');}else onStatus('Cargando vídeo…');eventUpdate();}},
+  waiting(){if(wanted){loading=true;if(session?.started&&!session.finished&&current()<duration-.2){refill();if(session.refilling)onStatus('Red lenta · acumulando búfer de vídeo y audio…');}else onStatus('Cargando vídeo…');eventUpdate();}},
   seeking(){if(wanted){loading=true;eventUpdate();}},
-  seeked(){if(session){loading=false;eventUpdate();}},
+  seeked(){if(session){loading=session.refilling||(!session.started&&wanted);eventUpdate();}},
   pause(){if(session&&!wanted){loading=false;eventUpdate();}},
   ended(){if(!session)return;wanted=loading=false;position=duration;session.started=false;report();onStatus('Reproducción terminada');onEnded();},
   error(){if(session&&media.error)fail(Error(media.error.message||'Error del decodificador nativo.'));}
