@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {driveRangeSource,CHUNK_SIZE} from './video-player.js';
+import {driveRangeSource,CHUNK_SIZE,videoReadAheadBytes} from './video-player.js';
+import {nativeBufferTarget,nativeRefillTarget} from './native-player.js';
 import {createRecoveringPlayer,PlaybackNetworkError} from './video-recovery.js';
 const id='VIDEO_RECOVERY_TEST_12345',token=()=> 'synthetic';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -38,6 +39,54 @@ test('transport uses smaller byte ranges on slow transfers and grows again when 
   return new Response(new Uint8Array(b-a+1),{status:206,headers:{'content-range':'bytes '+a+'-'+b+'/'+size}});
  }});
  try{assert.equal((await new Response(source.read(0,size)).arrayBuffer()).byteLength,size);assert.equal(ranges[0][1]+1,CHUNK_SIZE);assert.equal(ranges[1][1]-ranges[1][0]+1,CHUNK_SIZE/2);assert.equal(ranges[2][0],ranges[1][1]+1);assert(ranges.every((r,i)=>i===0||r[0]===ranges[i-1][1]+1));}finally{source.dispose();}
+});
+test('compatible playback preloads a bounded contiguous byte reserve and consumes it without another Drive request',async()=>{
+ const C=CHUNK_SIZE,size=C*30,target=C*3,calls=[];
+ const source=driveRangeSource({id,size,getToken:token,fetcher:async(_url,o)=>{
+  const [a,b]=o.headers.Range.slice(6).split('-').map(Number);calls.push([a,b]);assert.equal(o.headers.Authorization,'Bearer synthetic');
+  return new Response(new Uint8Array(b-a+1).fill(Math.floor(a/C)%251),{status:206,headers:{'content-range':'bytes '+a+'-'+b+'/'+size}});
+ }});
+ try{
+  source.enableReadAhead(target);
+  const start=new Uint8Array(await new Response(source.read(0,C*2)).arrayBuffer());assert.equal(start.length,C*2);assert.equal(start[0],0);assert.equal(start[C],1);
+  await until(()=>source.readAheadBytes===target);
+  assert.equal(calls.length,5);assert.equal(calls.at(-1)[1],C*5-1);
+  const oldCalls=calls.filter(([a])=>a===C*2).length;
+  const next=new Uint8Array(await new Response(source.read(C*2,C*2+C/2)).arrayBuffer());
+  assert.equal(next.length,C/2);assert(next.every(x=>x===2));assert.equal(calls.filter(([a])=>a===C*2).length,oldCalls);
+  await until(()=>source.readAheadBytes===target);assert(calls.every(([a,b])=>a>=0&&b<size));
+  source.stopReadAhead();assert.equal(source.readAheadBytes,0);const n=calls.length;await pause(10);assert.equal(calls.length,n);
+ }finally{source.dispose();}
+});
+test('read-ahead stops on pause and discontinuous seeks, and a failed speculative request is retried only on demand',async()=>{
+ const C=CHUNK_SIZE,size=C*20,calls=[];let held=true,fail=true;
+ const source=driveRangeSource({id,size,getToken:token,retryWait:async()=>{},fetcher:async(_url,o)=>{
+  const [a,b]=o.headers.Range.slice(6).split('-').map(Number);calls.push({a,b,signal:o.signal});
+  if(a===C*2&&held)return new Promise(()=>{});
+  if(a===C*12&&fail){fail=false;return new Response('{}',{status:503});}
+  return new Response(new Uint8Array(b-a+1).fill(Math.floor(a/C)),{status:206,headers:{'content-range':'bytes '+a+'-'+b+'/'+size}});
+ }});
+ try{
+  source.enableReadAhead(C*2);await new Response(source.read(0,C*2)).arrayBuffer();await until(()=>calls.some(x=>x.a===C*2));
+  const stale=calls.find(x=>x.a===C*2);
+  // This seek must cancel the speculative request, even when fetch ignores abort.
+  held=false;const sought=new Uint8Array(await new Response(source.read(C*10,C*12)).arrayBuffer());assert.equal(sought[0],10);assert(stale.signal.aborted);
+  await until(()=>calls.some(x=>x.a===C*12));await pause(15);
+  assert.equal(calls.filter(x=>x.a===C*12).length,1,'no blind retry of speculative data');
+  const actual=new Uint8Array(await new Response(source.read(C*12,C*13)).arrayBuffer());assert.equal(actual[0],12);assert.equal(calls.filter(x=>x.a===C*12).length,2);
+  source.stopReadAhead();assert.equal(source.readAheadBytes,0);
+ }finally{source.dispose();}
+});
+test('thumbnail budgets and adaptive native/compatible reserves stay bounded',async()=>{
+ const C=CHUNK_SIZE;let calls=0;
+ const source=driveRangeSource({id,size:C*10,getToken:token,maxBytes:C*2,maxRequests:2,fetcher:async(_url,o)=>{
+  calls++;const [a,b]=o.headers.Range.slice(6).split('-').map(Number);return new Response(new Uint8Array(b-a+1),{status:206});
+ }});
+ try{source.enableReadAhead(C*4);await new Response(source.read(0,C*2)).arrayBuffer();await pause(10);assert.equal(calls,2);assert.equal(source.readAheadBytes,0);}finally{source.dispose();}
+ assert.equal(videoReadAheadBytes(C*100,100),12*1024*1024);
+ assert.equal(videoReadAheadBytes(1000,100),3*1024*1024);
+ assert.equal(nativeBufferTarget(100000),40);assert.equal(nativeBufferTarget(99999999),8);
+ assert.equal(nativeRefillTarget(6,true,40),9);assert.equal(nativeRefillTarget(14,true,40),15);assert.equal(nativeRefillTarget(14,false,40),6);assert.equal(nativeRefillTarget(6,true,8),8);
 });
 function fakeFactory(){
  const runs=[];
