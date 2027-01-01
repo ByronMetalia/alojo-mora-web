@@ -1,7 +1,7 @@
 import {GOOGLE_CLIENT_ID} from './config.js';
 import {createMusicUI} from './music-ui.js?v=20261224-master1';
 import {scope,norm,esc,validId,folderId,scanCollection,scanFolder,SECTIONS,previewCount,matchScore,safeCover,similarity,episodeInfo,groupEpisodes,compareEpisodes,movieFolderNavigation,movieInFolder} from './library.js?v=20261224-master-access1';
-import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect,normalizeAudioDelay} from './video-player.js?v=20261225-buffer1';
+import {createVideoPlayer,primeAudioContext,createEpisodeThumbnail,normalizeQuality,normalizeAspect,normalizeAudioDelay} from './video-player.js?v=20270101-legacy1';
 import {movieIdentity,fetchMovieMetadata,safeMovieImage,safeMovieLink,localMovieMetadata,searchMovieCandidates,selectMovieCandidate,tmdbMovieId,needsMovieSpanish,localizeMovieMetadata} from './movie-metadata.js?v=20261224-tmdb1';
 import {createTmdbClient,validTmdbToken,isTmdbMovie,tmdbTvId} from './tmdb.js?v=20261224-cinema2';
 import {createBookClient,validBooksKey,isbnOf,bookReviewDue,mergeAutomaticBook} from './book-metadata.js?v=20261224-local3';
@@ -1408,7 +1408,9 @@ function captureEpisodeFrame(){if(!videoItem||!['series','movies'].includes(vide
  try{const native=$('videoNative'),src=native.hidden?$('videoCanvas'):native,c=document.createElement('canvas'),width=src.videoWidth||src.width,height=src.videoHeight||src.height;if(!width||!height){lastFrameCapture=-1;return;}c.width=320;c.height=Math.round(320*height/width);c.getContext('2d').drawImage(src,0,0,c.width,c.height);c.toBlob(blob=>{if(blob&&stamp===epoch&&key===previewKey(item)&&mediaById.has(item.id)){paintEpisodePreview(item,blob,key);if(remembered)void cacheWrite(key,blob);paintResumeArtwork(item);}},'image/jpeg',.77);}catch{}
 }
 function showPlayerMode(mode){
- const native=mode==='native';$('videoModeInfo').textContent=native?'Nativo · audio y vídeo integrados':'Compatible · sincronización personalizada';
+ const native=mode==='native'||mode==='legacy';$('videoModeInfo').textContent=mode==='legacy'?'Compatibilidad de formatos antiguos · conversión local (hasta 720p)':native?'Nativo · audio y vídeo integrados':'Compatible · sincronización personalizada';
+ for(const option of Array.from($('videoQualitySelect').options||[]))if(['1080','original'].includes(option.value))option.disabled=mode==='legacy';
+ $('videoEngineMode').disabled=mode==='legacy';$('videoLegacyLicense').hidden=mode!=='legacy';
  $('videoAudioDelay').disabled=native;$('videoAudioDelayReset').disabled=native;$('videoAudioDelayRow').hidden=native;$('videoAudioDelayReset').hidden=native;
 }
 function showAudioDelay(value){

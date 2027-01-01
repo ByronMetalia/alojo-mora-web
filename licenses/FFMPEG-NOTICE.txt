@@ -1,0 +1,14 @@
+Optional format compatibility worker: @ffmpeg/core 0.12.10 (single-thread
+WebAssembly), FFmpeg 5.1.4. Copyright FFmpeg contributors and ffmpeg.wasm
+contributors. The upstream core binary is unmodified and its package declares
+GPL-2.0-or-later; see FFMPEG-GPL-2.txt.
+
+Corresponding upstream build source and build scripts for this release:
+https://github.com/ffmpegwasm/ffmpeg.wasm/releases/tag/v12.15
+https://github.com/ffmpegwasm/ffmpeg.wasm/archive/refs/tags/v12.15.tar.gz
+The release build scripts identify and obtain its dependency source revisions.
+FFmpeg 5.1.4 source: https://ffmpeg.org/releases/ffmpeg-5.1.4.tar.xz
+Package: https://www.npmjs.com/package/@ffmpeg/core/v/0.12.10
+The app invokes the separate worker; no FFmpeg executable or source is
+modified. The pinned package and the app's worker source are in the ALOJO MORA
+repository. No media is distributed along with this software.
