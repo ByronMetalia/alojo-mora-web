@@ -1,3 +1,5 @@
+import {legacyFormat,legacyFallbackError} from './legacy-video-core.js';
+import {createLegacyPlayer} from './legacy-player.js';
 import {nativeMime,createNativeController} from './native-player.js?v=20261225-buffer1';
 import {PlaybackNetworkError,recoverablePlaybackError,waitForIO,createRecoveringPlayer} from './video-recovery.js';
 // Authenticated, bounded random access. Never put OAuth tokens in a URL or persistent storage.
@@ -214,7 +216,14 @@ export function audioMaySchedule(timestamp,renderMedia,displayedThrough,latency,
  return timestamp<=renderMedia+.4&&timestamp+offset<=displayedThrough+margin;
 }
 
-export function createVideoPlayer(options){return createRecoveringPlayer(options,createVideoCore);}
+export function createVideoPlayer(options){return createRecoveringPlayer(options,async opts=>{
+ if(opts.decoderModule)return createVideoCore(opts);
+ if(legacyFormat(opts.item))return createLegacyPlayer(opts);
+ try{return await createVideoCore(opts);}catch(error){
+  if(opts.signal?.aborted||!legacyFallbackError(error))throw error;
+  opts.onStatus('Probando el motor de formatos antiguos…');return createLegacyPlayer(opts);
+ }
+});}
 async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpdate,onStatus,onError,onEnded=()=>{},onTracks,onQuality=()=>{},quality='720',startAt=0,audioContext=null,audioDelay=DEFAULT_AUDIO_DELAY,decoderModule=null,nativeElement=null,preferNative=true,onMode=()=>{},onNetworkProgress=()=>{},resumeExact=false}){
  const mb=decoderModule||await loadDecoders(),source=driveRangeSource({id:item.id,size:item.size,getToken,signal,onUnauthorized,onNetworkProgress,onNetworkRetry:({recovered,attempt})=>onStatus(recovered?'Descarga recuperada.':'Reconectando a Drive · fragmento '+attempt+' de 3…')});
  const input=new mb.Input({source:new mb.CustomSource(source),formats:mb.ALL_FORMATS});
