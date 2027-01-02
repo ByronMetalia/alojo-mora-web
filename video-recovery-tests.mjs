@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {driveRangeSource,CHUNK_SIZE,videoReadAheadBytes} from './video-player.js';
-import {nativeBufferTarget,nativeRefillTarget} from './native-player.js';
+import {createVideoPlayer,driveRangeSource,CHUNK_SIZE,videoReadAheadBytes,videoPauseAheadBytes,videoRecoveryAheadBytes} from './video-player.js';
+import {nativeBufferTarget,nativePauseBufferTarget,nativeRefillTarget} from './native-player.js';
 import {createRecoveringPlayer,PlaybackNetworkError} from './video-recovery.js';
 const id='VIDEO_RECOVERY_TEST_12345',token=()=> 'synthetic';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -58,7 +58,64 @@ test('compatible playback preloads a bounded contiguous byte reserve and consume
   source.stopReadAhead();assert.equal(source.readAheadBytes,0);const n=calls.length;await pause(10);assert.equal(calls.length,n);
  }finally{source.dispose();}
 });
-test('read-ahead stops on pause and discontinuous seeks, and a failed speculative request is retried only on demand',async()=>{
+test('a manual pause extends the reserve without decoder reads; resume preserves and consumes it',async()=>{
+ const C=CHUNK_SIZE,size=C*30,calls=[];
+ const source=driveRangeSource({id,size,getToken:token,fetcher:async(_url,o)=>{
+  const [a,b]=o.headers.Range.slice(6).split('-').map(Number);calls.push([a,b]);
+  return new Response(new Uint8Array(b-a+1).fill(Math.floor(a/C)%251),{status:206,headers:{'content-range':'bytes '+a+'-'+b+'/'+size}});
+ }});
+ try{
+  source.enableReadAhead(C*2);await new Response(source.read(0,C*2)).arrayBuffer();
+  await until(()=>source.readAheadBytes===C*2);
+  source.holdReadAhead(C*6);await until(()=>source.readAheadBytes===C*6,3000);
+  assert.equal(source.readAheadState.holding,true);assert.equal(source.readAheadState.target,C*6);
+  const count=calls.length;await pause(15);assert.equal(calls.length,count);
+  source.enableReadAhead(C*2);assert.equal(source.readAheadBytes,C*6);
+  await new Response(source.read(C,C*1.5)).arrayBuffer();assert.equal(source.readAheadBytes,C*6);
+  const before=calls.filter(x=>x[0]===C*2).length;
+  const next=new Uint8Array(await new Response(source.read(C*2,C*3)).arrayBuffer());
+  assert(next.every(x=>x===2));assert.equal(calls.filter(x=>x[0]===C*2).length,before);assert(source.readAheadBytes>=C*5);
+  source.stopReadAhead();assert.equal(source.readAheadBytes,0);const n=calls.length;await pause(15);assert.equal(calls.length,n);
+ }finally{source.dispose();}
+});
+test('player pause fills the compressed reserve while its position stays fixed and resumes without resetting it',async()=>{
+ const C=CHUNK_SIZE,size=C*30,previousFetch=globalThis.fetch,previousRAF=globalThis.requestAnimationFrame,previousCancel=globalThis.cancelAnimationFrame;
+ let source,player,plays=0,last;const errors=[],calls=[];
+ globalThis.requestAnimationFrame=()=>1;globalThis.cancelAnimationFrame=()=>{};
+ globalThis.fetch=async(_url,o)=>{
+  const [a,b]=o.headers.Range.slice(6).split('-').map(Number);calls.push(a);await pause(3);
+  return new Response(new Uint8Array(b-a+1),{status:206,headers:{'content-range':'bytes '+a+'-'+b+'/'+size}});
+ };
+ const track={async getCodec(){return 'test'},async canDecode(){return true},async getDisplayWidth(){return 640},async getDisplayHeight(){return 360}};
+ const decoderModule={ALL_FORMATS:[],CustomSource:class{constructor(s){source=s;}},Input:class{async getPrimaryVideoTrack(){return track;}async getAudioTracks(){return [];}async getFirstTimestamp(){return 0;}async getDurationFromMetadata(){return 240;}dispose(){}},
+  VideoSampleSink:class{async *samples(timestamp){const run=plays++;await new Response(source.read(run?2*C:0,run?3*C:2*C)).arrayBuffer();for(let i=0;i<60;i++)yield {timestamp:timestamp+i*.04,duration:.04,drawWithFit(){},close(){}};}}};
+ try{
+  player=await createVideoPlayer({item:{id,size},decoderModule,canvas:{width:640,height:360,getContext:()=>({})},getToken:token,onUpdate:d=>last=d,onStatus(){},onError:e=>errors.push(e),onTracks(){}});
+  await player.play();await until(()=>last.playing);
+  player.pause();const position=player.position;assert.equal(last.playing,false);assert(last.buffer.paused);
+  await until(()=>last.buffer.loaded>=last.buffer.target&&last.buffer.target>0,5000);
+  assert.equal(player.position,position);const reserve=last.buffer.loaded;
+  assert(reserve>videoReadAheadBytes(size,240));
+  const before=calls.filter(a=>a===2*C).length;
+  await player.play();await until(()=>last.playing);
+  assert.equal(calls.filter(a=>a===2*C).length,before);assert(last.buffer.loaded>=reserve-C);
+  player.pause({preload:false});assert.equal(source.readAheadBytes,0);assert.equal(errors.length,0);
+ }finally{player?.dispose();globalThis.fetch=previousFetch;globalThis.requestAnimationFrame=previousRAF;globalThis.cancelAnimationFrame=previousCancel;}
+});
+test('pause can begin after one read and reports the remaining bytes at EOF',async()=>{
+ const C=CHUNK_SIZE,size=C*2+123,calls=[];
+ const source=driveRangeSource({id,size,getToken:token,fetcher:async(_url,o)=>{
+  const [a,b]=o.headers.Range.slice(6).split('-').map(Number);calls.push([a,b]);
+  return new Response(new Uint8Array(b-a+1),{status:206,headers:{'content-range':'bytes '+a+'-'+b+'/'+size}});
+ }});
+ try{
+  source.enableReadAhead(C*2);await new Response(source.read(0,C)).arrayBuffer();
+  assert.equal(source.readAheadBytes,0);
+  source.holdReadAhead(C*6);
+  await until(()=>source.readAheadBytes===size-C);assert.equal(source.readAheadState.target,size-C);assert.equal(calls.at(-1)[1],size-1);
+ }finally{source.dispose();}
+});
+test('read-ahead stops explicitly and on discontinuous seeks, and a failed speculative request is retried only on demand',async()=>{
  const C=CHUNK_SIZE,size=C*20,calls=[];let held=true,fail=true;
  const source=driveRangeSource({id,size,getToken:token,retryWait:async()=>{},fetcher:async(_url,o)=>{
   const [a,b]=o.headers.Range.slice(6).split('-').map(Number);calls.push({a,b,signal:o.signal});
@@ -85,8 +142,9 @@ test('thumbnail budgets and adaptive native/compatible reserves stay bounded',as
  try{source.enableReadAhead(C*4);await new Response(source.read(0,C*2)).arrayBuffer();await pause(10);assert.equal(calls,2);assert.equal(source.readAheadBytes,0);}finally{source.dispose();}
  assert.equal(videoReadAheadBytes(C*100,100),12*1024*1024);
  assert.equal(videoReadAheadBytes(1000,100),3*1024*1024);
+ assert.equal(videoPauseAheadBytes(C*100,100),48*1024*1024);assert.equal(videoRecoveryAheadBytes(C*100,100,true),24*1024*1024);assert.equal(nativePauseBufferTarget(100000),60);assert.equal(nativePauseBufferTarget(99999999),8);
  assert.equal(nativeBufferTarget(100000),40);assert.equal(nativeBufferTarget(99999999),8);
- assert.equal(nativeRefillTarget(6,true,40),9);assert.equal(nativeRefillTarget(14,true,40),15);assert.equal(nativeRefillTarget(14,false,40),6);assert.equal(nativeRefillTarget(6,true,8),8);
+ assert.equal(nativeRefillTarget(6,true,40),11);assert.equal(nativeRefillTarget(14,true,40),19);assert.equal(nativeRefillTarget(23,true,40),25);assert.equal(nativeRefillTarget(14,false,40),10);assert.equal(nativeRefillTarget(6,true,8),8);
 });
 function fakeFactory(){
  const runs=[];
