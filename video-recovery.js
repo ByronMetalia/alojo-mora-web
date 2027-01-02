@@ -167,10 +167,10 @@ export async function createRecoveringPlayer(opts,create,{
    if(failed||!core){failed=false;void recover(new PlaybackNetworkError(),{manual:true});return;}
    scheduleWatch();return core.play();
   },
-  pause(){
+  pause(options){
    if(disposed)return;wanted=false;stopWatch();
    if(recovering){recovering=false;cancelCore();report(false);onStatus('En pausa');}
-   else core?.pause();
+   else core?.pause(options);
   },
   seek(value){
    if(disposed)return;position=Math.max(0,Math.min(duration||Infinity,Number(value)||0));stableFrom=position;retries=0;recoverySince=null;resetWatch();

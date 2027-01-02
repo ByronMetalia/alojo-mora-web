@@ -1,6 +1,6 @@
 import {legacyFormat,legacyFallbackError} from './legacy-video-core.js';
 import {createLegacyPlayer} from './legacy-player.js';
-import {nativeMime,createNativeController} from './native-player.js?v=20261225-buffer1';
+import {nativeMime,createNativeController} from './native-player.js?v=20270102-pause1';
 import {PlaybackNetworkError,recoverablePlaybackError,waitForIO,createRecoveringPlayer} from './video-recovery.js';
 // Authenticated, bounded random access. Never put OAuth tokens in a URL or persistent storage.
 export const CHUNK_SIZE=2*1024*1024;
@@ -9,54 +9,82 @@ export function primeAudioContext(existing){try{const Ctx=globalThis.AudioContex
 async function retryable(r){if([429,500,502,503,504].includes(r.status))return true;if(r.status!==403)return false;try{const error=await r.clone().json();return error?.error?.errors?.some(x=>/^(rateLimitExceeded|userRateLimitExceeded)$/.test(x.reason))===true;}catch{return false;}}
 
 // Bounded forward cache of authenticated compressed bytes, never decoded frames.
-const MIB=1024*1024,MAX_LOOKAHEAD=12*MIB;
-export function videoReadAheadBytes(size,duration){
+const MIB=1024*1024,MAX_LOOKAHEAD=48*MIB,KEEP_READ_BEHIND=8*MIB;
+function reserveBytes(size,duration,seconds,min,max){
  const rate=Number(size)/Number(duration);
- return Number.isFinite(rate)&&rate>0?Math.min(MAX_LOOKAHEAD,Math.max(3*MIB,Math.ceil(rate*8))):4*MIB;
+ return Number.isFinite(rate)&&rate>0?Math.min(max,Math.max(min,Math.ceil(rate*seconds))):min;
 }
+export function videoReadAheadBytes(size,duration){return reserveBytes(size,duration,8,3*MIB,12*MIB);}
+export function videoPauseAheadBytes(size,duration){return reserveBytes(size,duration,60,8*MIB,MAX_LOOKAHEAD);}
+export function videoRecoveryAheadBytes(size,duration,repeated){return reserveBytes(size,duration,repeated?20:12,4*MIB,24*MIB);}
 function forwardCache({size,fetchChunk,chunkSize}){
- let enabled=false,target=0,anchor=null,sequence=0,entries=[],pending=null,version=0,blocked=false;
- const reset=()=>{version++;pending?.abort.abort();pending=null;entries=[];anchor=null;sequence=0;blocked=false;};
+ let enabled=false,target=0,anchor=null,sequence=0,entries=[],pending=null,version=0,blocked=false,holding=false,preserve=false,failures=0,retryTimer=null;
+ const clearRetry=()=>{clearTimeout(retryTimer);retryTimer=null;};
+ const reset=()=>{version++;pending?.abort.abort();pending=null;entries=[];anchor=null;sequence=0;blocked=false;preserve=false;failures=0;clearRetry();};
  const contiguous=at=>{let end=at;for(const e of entries){if(e.start<=end&&e.end>end)end=e.end;else if(e.start>end)break;}return end;};
  const find=at=>entries.find(e=>e.start<=at&&at<e.end);
+ const bytes=()=>enabled&&anchor!==null?contiguous(anchor)-anchor:0;
+ const limit=()=>anchor===null?0:Math.min(target,size-anchor);
  function pump(){
-  if(!enabled||blocked||pending||anchor===null||sequence<2)return;
-  const start=contiguous(anchor),limit=Math.min(size,anchor+target);
-  if(start>=limit)return;
-  const end=Math.min(limit,start+chunkSize()),stamp=version,abort=new AbortController(),job={start,end,abort};
+  if(!enabled||blocked||pending||retryTimer||anchor===null||(!holding&&sequence<2))return;
+  const start=contiguous(anchor),endLimit=anchor+limit();
+  if(start>=endLimit)return;
+  const end=Math.min(endLimit,start+chunkSize()),stamp=version,abort=new AbortController(),job={start,end,abort};
   pending=job;
-  job.promise=Promise.resolve().then(()=>fetchChunk(start,end,abort.signal,true)).then(bytes=>{
-   if(enabled&&stamp===version&&!abort.signal.aborted&&end>anchor)entries.push({start,end,bytes});
-  },()=>{if(stamp===version)blocked=true;}).finally(()=>{
+  job.promise=Promise.resolve().then(()=>fetchChunk(start,end,abort.signal,true)).then(data=>{
+   if(enabled&&stamp===version&&!abort.signal.aborted&&end>anchor){entries.push({start,end,bytes:data});entries.sort((a,b)=>a.start-b.start);failures=0;}
+  },err=>{
+   if(stamp!==version)return;
+   blocked=true;
+   // A manual pause has no consumer to wake the cache. Retry only temporary
+   // failures, finitely, and never permission errors or canceled reads.
+   if(holding&&recoverablePlaybackError(err)&&failures<3){
+    const wait=2000*2**failures++;retryTimer=setTimeout(()=>{retryTimer=null;if(enabled&&holding&&version===stamp){blocked=false;pump();}},wait);retryTimer?.unref?.();
+   }
+  }).finally(()=>{
    if(pending===job){pending=null;if(stamp===version)pump();}
   });
  }
  async function read(start,end,signal){
   if(!enabled)return fetchChunk(start,end,signal);
-  if(anchor!==null&&start!==anchor&&(start<anchor||start>contiguous(anchor)&&!(pending&&pending.start<=start&&start<pending.end)))reset();
+  const inPending=()=>pending&&pending.start<=start&&start<pending.end;
+  // Returning to the paused position may ask for a previous keyframe or
+  // metadata. Preserve the downloaded window instead of throwing it away.
+  if(!holding&&anchor!==null&&start!==anchor&&((start<anchor&&!preserve)||(start>contiguous(anchor)&&!inPending())))reset();
   const stamp=version;
   let entry=find(start);
-  if(!entry&&pending&&pending.start<=start&&start<pending.end){
+  if(!entry&&inPending()){
    await pending.promise;if(signal.aborted)throw signal.reason||new DOMException('Cancelado','AbortError');entry=find(start);
   }
-  const bytes=entry?entry.bytes.subarray(start-entry.start,Math.min(end,entry.end)-entry.start):await fetchChunk(start,end,signal);
+  const endOfRead=preserve&&anchor!==null&&start<anchor?Math.min(end,anchor):end;
+  const data=entry?entry.bytes.subarray(start-entry.start,Math.min(end,entry.end)-entry.start):await fetchChunk(start,endOfRead,signal);
   if(signal.aborted)throw signal.reason||new DOMException('Cancelado','AbortError');
   if(enabled&&stamp===version){
-   // A second demux worker may have finished a non-contiguous request while
-   // this read was in flight. Do not retain a second, disjoint cache window.
-   if(anchor!==null&&start!==anchor)reset();
-   sequence=start===anchor?sequence+1:1;
-   anchor=start+bytes.length;entries=entries.filter(e=>e.end>anchor);
-   blocked=false;pump();
+   if(holding&&anchor!==null)return data; // late reads from the stopped decoder cannot relocate the paused reservation
+   if(preserve&&anchor!==null&&start<anchor)return data;
+   if(anchor!==null&&start!==anchor&&!preserve)reset();
+   // Explicit seeks call stop; a real discontinuous forward demand starts
+   // a new window. A demand inside the preserved reserve can reuse its bytes.
+   if(anchor!==null&&start>contiguous(anchor)&&!entry)reset();
+   sequence=start===anchor||preserve&&anchor!==null?sequence+1:1;
+   anchor=start+data.length;entries=entries.filter(e=>e.end>anchor-(preserve?KEEP_READ_BEHIND:0));
+   blocked=false;failures=0;clearRetry();pump();
   }
-  return bytes;
+  return data;
  }
- return {read,enable(bytes){const next=Math.min(MAX_LOOKAHEAD,Math.max(0,Number(bytes)||0));if(enabled&&next===target)return;reset();target=next;enabled=target>0;},stop(){enabled=false;reset();},get bytes(){return enabled&&anchor!==null?contiguous(anchor)-anchor:0;},
+ function enable(value,hold=false){
+  const next=Math.min(MAX_LOOKAHEAD,Math.max(0,Math.floor(Number(value)||0)));
+  if(!next){enabled=false;holding=false;reset();target=0;return;}
+  if(!enabled)reset();
+  enabled=true;target=next;holding=hold;
+  if(hold){preserve=true;failures=0;}
+  blocked=false;clearRetry();pump();
+ }
+ return {read,enable,hold(value){enable(value,true);},stop(){enabled=false;holding=false;target=0;reset();},get bytes(){return bytes();},
+  get state(){return {bytes:bytes(),target:limit(),active:!!pending||!!retryTimer,anchored:anchor!==null,holding};},
   async refill(minBytes,ms){
-   // Only wait on a real speculative download, never indefinitely or on
-   // the first playback. On cancellation, the current job settles and exits.
    const deadline=performance.now()+ms,stamp=version;
-   while(enabled&&version===stamp&&pending&&this.bytes<minBytes&&performance.now()<deadline){
+   while(enabled&&version===stamp&&pending&&bytes()<Math.min(minBytes,limit())&&performance.now()<deadline){
     const remaining=deadline-performance.now();
     let timer;await Promise.race([pending.promise,new Promise(resolve=>{timer=setTimeout(resolve,Math.max(1,remaining));})]);clearTimeout(timer);
    }
@@ -120,7 +148,7 @@ export function driveRangeSource({id,size,getToken,signal,fetcher=fetch,onUnauth
  }
  const ahead=forwardCache({size,fetchChunk:chunk,chunkSize:()=>rangeBytes});
  abort.signal.addEventListener('abort',()=>ahead.stop(),{once:true});
- return {getSize:()=>size,enableReadAhead(bytes){if(maxBytes===Infinity&&maxRequests===Infinity&&!abort.signal.aborted)ahead.enable(bytes);},stopReadAhead(){ahead.stop();},refillReadAhead(bytes,ms){return ahead.refill(bytes,ms);},get readAheadBytes(){return ahead.bytes;},read(start,end){
+ return {getSize:()=>size,enableReadAhead(bytes){if(maxBytes===Infinity&&maxRequests===Infinity&&!abort.signal.aborted)ahead.enable(bytes);},holdReadAhead(bytes){if(maxBytes===Infinity&&maxRequests===Infinity&&!abort.signal.aborted)ahead.hold(bytes);},get readAheadState(){return ahead.state;},stopReadAhead(){ahead.stop();},refillReadAhead(bytes,ms){return ahead.refill(bytes,ms);},get readAheadBytes(){return ahead.bytes;},read(start,end){
   let at=start;const local=new AbortController(),cancel=()=>local.abort(abort.signal.reason);
   if(abort.signal.aborted)cancel();else abort.signal.addEventListener('abort',cancel,{once:true});
   const release=()=>abort.signal.removeEventListener('abort',cancel);
@@ -230,12 +258,28 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
  let native=null,nativeAllowed=preferNative,disposed=false,generation=0,ctx=audioContext,gain,videoSink,audioSink,selected=-1,tracks=[],duration=0,first=0,position=0,base=0,clockStart=0,playing=false,loading=false,frameId=0,iterators=[],nodes=new Set(),volume=1,bufferRetries=0;
  const c=canvas.getContext('2d',{alpha:false});
  const renderNow=()=>audioSink&&ctx?ctx.currentTime:performance.now()/1000;
+ let pausedPreload=false,pausedTimer=null;
  let lastClock=0,audioClock=null,syncDelay=normalizeAudioDelay(audioDelay)/1000,releasePlayback=()=>{},diagnostics=null,recoveries=0,droppedFrames=0,videoCodec='';
  const presentationNow=()=>{const t=audioClock?audioClock.now():renderNow();lastClock=Math.max(lastClock,t);return lastClock;};
  const current=()=>playing?clampTime(base+Math.max(0,presentationNow()-clockStart),duration):position;
  const active=g=>!disposed&&generation===g;
- function update(){if(!disposed)onUpdate({position:current(),duration,playing,loading,sync:diagnostics});}
- function stop(keepAhead=false){position=current();if(!keepAhead)source.stopReadAhead();if(diagnostics)diagnostics={...diagnostics,readAheadBytes:source.readAheadBytes};generation++;playing=loading=false;cancelAnimationFrame(frameId);releasePlayback();releasePlayback=()=>{};for(const n of nodes)try{n.stop();}catch{}nodes.clear();for(const it of iterators)void it.return().catch(()=>{});iterators=[];update();}
+ function update(){if(!disposed){const reserve=source.readAheadState;if(diagnostics&&!playing)diagnostics={...diagnostics,readAheadBytes:reserve.bytes};onUpdate({position:current(),duration,playing,loading,sync:diagnostics,buffer:{kind:'bytes',loaded:reserve.bytes,target:reserve.target,paused:pausedPreload,active:reserve.active,anchored:reserve.anchored}});}}
+ function clearPaused(){clearInterval(pausedTimer);pausedTimer=null;pausedPreload=false;}
+ function stop(keepAhead=false){position=current();clearPaused();if(!keepAhead)source.stopReadAhead();if(diagnostics)diagnostics={...diagnostics,readAheadBytes:source.readAheadBytes};generation++;playing=loading=false;cancelAnimationFrame(frameId);releasePlayback();releasePlayback=()=>{};for(const n of nodes)try{n.stop();}catch{}nodes.clear();for(const it of iterators)void it.return().catch(()=>{});iterators=[];update();}
+ function pauseWithReserve({preload=true}={}){
+  if(!preload){stop();onStatus('En pausa');return;}
+  // Freeze the common A/V clock and keep the authenticated compressed window.
+  stop(true);pausedPreload=true;source.holdReadAhead(videoPauseAheadBytes(item.size,duration));
+  const started=performance.now();
+  const report=()=>{
+   if(disposed||!pausedPreload)return;
+   const r=source.readAheadState;
+   update();
+   if(r.anchored&&r.bytes>=r.target){onStatus('En pausa · reserva preparada');clearInterval(pausedTimer);pausedTimer=null;}
+   else if(!r.active&&(r.anchored||performance.now()-started>5000)){onStatus(r.anchored?'En pausa · reserva disponible':'En pausa · sin reserva todavía');clearInterval(pausedTimer);pausedTimer=null;}
+  };
+  onStatus('En pausa · acumulando datos…');pausedTimer=setInterval(report,350);pausedTimer?.unref?.();report();
+ }
  function draw(frame){if(!frame)return;try{
   if(canvas.width!==dimensions.width||canvas.height!==dimensions.height){canvas.width=dimensions.width;canvas.height=dimensions.height;}
   frame.drawWithFit(c,{fit:'contain'});
@@ -282,13 +326,13 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
   if(await activateNative())onStatus('Listo · motor nativo');else{showCanvas();onStatus('Listo · '+(codec||item.format)+(selected>=0?' / '+tracks[selected].codec:''));}update();
  }catch(err){dispose();throw err;}
  async function play(){
-  if(disposed||playing||loading)return;if(position>=duration-.1)position=0;
+  if(disposed||playing||loading)return;clearPaused();if(position>=duration-.1)position=0;
   // AudioContext must be resumed in a direct user gesture on mobile.
   const g=++generation;loading=true;onStatus('Preparando reproducción…');update();
   try{
    if(audioSink){if(!ctx)ctx=primeAudioContext();if(!ctx)throw Error('Audio no disponible en este navegador.');if(!gain){gain=ctx.createGain();gain.gain.value=volume;gain.connect(ctx.destination);}if(ctx.state!=='running'){await Promise.race([ctx.resume(),delay(1400)]);if(ctx.state!=='running')throw Error('Toca reproducir para activar el audio.');}}
    if(!active(g))return;
-   source.enableReadAhead(videoReadAheadBytes(item.size,duration));
+   source.enableReadAhead(bufferRetries>0?videoRecoveryAheadBytes(item.size,duration,bufferRetries>1):videoReadAheadBytes(item.size,duration));
    const timestamp=first+position,vi=videoSink.samples(timestamp),ai=audioSink?.buffers(timestamp);iterators=[vi,...(ai?[ai]:[])];
    // Warm both decoders before starting the clock. Buffers and decoded frames
    // stay bounded even when the network is fast or playback is paused.
@@ -310,7 +354,7 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
    if(!active(g))return;
    // After starvation only, try to rebuild a small reserve of compressed data
    // before running the common clock again. No decoded-frame explosion.
-   if(bufferRetries>0){onStatus('Acumulando datos antes de continuar…');await source.refillReadAhead(Math.min(4*MIB,Math.ceil(item.size/duration*3)),2500);if(!active(g))return;}
+   if(bufferRetries>0){onStatus('Acumulando datos antes de continuar…');const progress=setInterval(()=>{if(active(g))update();},350);progress?.unref?.();try{await source.refillReadAhead(videoRecoveryAheadBytes(item.size,duration,bufferRetries>1),15000);}finally{clearInterval(progress);}if(!active(g))return;}
    if(!queue.length)throw Error('No se encontraron más fotogramas.');
    const initial=takeDueFrame(queue,timestamp);if(initial)present(initial);
    const soundOffset=ai?syncDelay:0;
@@ -320,7 +364,7 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
     const p=clampTime(Math.max(base,Math.min(current(),audioEnd-first+soundOffset,displayedThrough()-first)-.04),duration);
     stop(true);position=p;
     if(bufferRetries>=2){source.stopReadAhead();update();onError('No hay suficientes datos para mantener audio e imagen sincronizados.',new PlaybackNetworkError('Búfer insuficiente para continuar.'));return;}
-    bufferRetries++;recoveries++;const retry=generation;loading=true;onStatus('Sincronizando audio y vídeo…');update();
+    bufferRetries++;recoveries++;source.holdReadAhead(videoRecoveryAheadBytes(item.size,duration,bufferRetries>1));const retry=generation;loading=true;onStatus('Sincronizando audio y vídeo…');update();
     void delay(650*bufferRetries).then(()=>{if(active(retry)){loading=false;void play();}});
    }
    async function audioLoop(){
@@ -384,7 +428,7 @@ async function createVideoCore({item,canvas,getToken,signal,onUnauthorized,onUpd
   if(resume)await play();
  }
  return {play(){return native?native.play():play();},selectQuality,setAudioDelay(value){if(!native)return setAudioDelay(value);},
-  pause(){if(native){native.pause();return;}stop();onStatus('En pausa');},seek(value){return native?native.seek(value):seek(value);},dispose,
+  pause(options){if(native){native.pause(options);return;}pauseWithReserve(options);},seek(value){return native?native.seek(value):seek(value);},dispose,
   get position(){return native?native.position:current()},get duration(){return duration},get playing(){return native?native.playing:playing||loading},
   setVolume(v){volume=Math.max(0,Math.min(1,Number(v)||0));if(gain)gain.gain.value=volume;native?.setVolume(volume);},
   async selectAudio(index){const t=tracks.find(x=>x.index===Number(index)&&x.supported);if(!t)return;
