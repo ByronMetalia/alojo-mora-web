@@ -12,7 +12,11 @@ export function nativeBufferTarget(bytesPerSecond){
  return Number.isFinite(rate)&&rate>0?Math.max(8,Math.min(40,48*1024*1024/rate)):32;
 }
 
-export const nativeRefillTarget=(previous,repeated,target)=>Math.min(target,repeated?Math.min(15,previous+3):REFILL_AHEAD);
+export function nativePauseBufferTarget(bytesPerSecond){
+ const rate=Number(bytesPerSecond);
+ return Number.isFinite(rate)&&rate>0?Math.max(nativeBufferTarget(rate),Math.min(60,64*1024*1024/rate)):60;
+}
+export const nativeRefillTarget=(previous,repeated,target)=>Math.min(target,repeated?Math.min(25,previous+5):Math.max(10,REFILL_AHEAD));
 
 export function nativeMime(videoCodec,audioCodec){
  if(!/^avc[13]\.[0-9a-f]{6}$/i.test(videoCodec||'')||!/^mp4a\.40\.\d+$/i.test(audioCodec||''))return '';
@@ -84,14 +88,15 @@ export async function remuxAvcAac({mb,video,audio,first,startAt,signal,onBytes,w
 // nearest earlier keyframe (and matching AAC packet), not from the whole file.
 export function createNativeController({mb,video,tracks,selected,media,first,duration,bytesPerSecond,startAt=0,mime,onUpdate,onStatus,onEnded,onFailure,onTracks,signal}){
  let position=Math.min(Math.max(0,startAt),duration),wanted=false,loading=false,disposed=false,session=null,volume=1,trackIndex=selected,frameTime=null,frameCallback=0,failed=false,refillTarget=REFILL_AHEAD,lastStall=null,lastBufferReport=0;
- const targetAhead=nativeBufferTarget(bytesPerSecond);
+ const targetAhead=nativeBufferTarget(bytesPerSecond),pauseAhead=nativePauseBufferTarget(bytesPerSecond);
+ let manualPreload=false,suspendPreload=false;
  const clamp=p=>Math.max(0,Math.min(duration,Number(p)||0));
  const valid=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  const current=()=>session?.started?clamp(media.currentTime):position;
  const report=()=>{
   if(disposed||failed)return;
   const p=current(),range=bufferedRange(media.buffered,p),quality=media.getVideoPlaybackQuality?.();
-  onUpdate({position:p,duration,playing:wanted&&!loading,loading,sync:{mode:'native',videoCodec:'avc',audioCodec:'aac',position:p,frameTime,lagMs:frameTime===null?0:Math.max(0,Math.round((p-frameTime)*1000)),latencyMs:0,renderedAheadMs:range?Math.max(0,Math.round((range.end-p)*1000)):0,droppedFrames:quality?.droppedVideoFrames||0,recoveries:0,quality:'original'}});
+  onUpdate({position:p,duration,playing:wanted&&!loading,loading,buffer:{kind:'seconds',loaded:range?Math.max(0,range.end-p):0,target:Math.min(manualPreload?pauseAhead:targetAhead,Math.max(0,duration-p)),paused:manualPreload,active:!!session&&!session.finished&&!suspendPreload,anchored:!!range},sync:{mode:'native',videoCodec:'avc',audioCodec:'aac',position:p,frameTime,lagMs:frameTime===null?0:Math.max(0,Math.round((p-frameTime)*1000)),latencyMs:0,renderedAheadMs:range?Math.max(0,Math.round((range.end-p)*1000)):0,droppedFrames:quality?.droppedVideoFrames||0,recoveries:0,quality:'original'}});
  };
  function closeSession(){
   const old=session;session=null;
@@ -134,7 +139,18 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
     if(!valid(s))throw aborted();
     await evict();
     try{await appendOp(()=>sb.appendBuffer(data));}
-    catch(e){if(e.name!=='QuotaExceededError')throw e;const cut=media.currentTime-3;if(cut<=0)throw e;await appendOp(()=>sb.remove(0,cut));await appendOp(()=>sb.appendBuffer(data));}
+    catch(e){
+     if(e.name!=='QuotaExceededError'||!s.started)throw e;
+     const cut=media.currentTime-3;if(cut>0)await appendOp(()=>sb.remove(0,cut));
+     // Browser quotas vary. Wait for playback to free space rather than
+     // destroying a valid paused buffer. Abort/seek releases this wait.
+     let busySince=null;
+     while(valid(s)){
+      try{await appendOp(()=>sb.appendBuffer(data));break;}
+      catch(err){if(err.name!=='QuotaExceededError')throw err;if(!wanted){busySince=null;onStatus('En pausa · reserva disponible');}else{busySince??=performance.now();if(performance.now()-busySince>12000)throw err;}await pause(400);await evict();}
+     }
+     check(sg);
+    }
     const ready=bufferedRange(sb.buffered,s.at,0);
     const firstRange=sb.buffered.length&&sb.buffered.start(0)>s.at?sb.buffered.start(0):null;
     const begin=ready?s.at:firstRange,range=ready||(firstRange!==null?bufferedRange(sb.buffered,firstRange):null);
@@ -145,11 +161,12 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
     resumeRefill();
     // Timeupdate stops while stalled; report real MSE progress on new fragments.
     if(!s.started||loading||performance.now()-lastBufferReport>=250){lastBufferReport=performance.now();report();}
+    if(manualPreload&&s.started&&(bufferedRange(sb.buffered,current())?.end??0)-current()>=Math.min(pauseAhead,duration-current())-.05){report();onStatus('En pausa · reserva preparada');}
    };
    const waitDemand=async()=>{
-    while(valid(s)&&s.started){
+    while(valid(s)&&(s.started||suspendPreload)){
      const range=bufferedRange(sb.buffered,media.currentTime);
-     if(!range||range.end-media.currentTime<targetAhead)return;
+     if(!suspendPreload&&(!range||range.end-media.currentTime<(manualPreload?pauseAhead:targetAhead)))return;
      await pause(150);
     }
     check(sg);
@@ -157,8 +174,9 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
    void (async()=>{
     await remuxAvcAac({mb,video,audio:tracks[trackIndex].track,first,startAt:s.at,signal:sg,onBytes,waitDemand});
     if(!valid(s))return;s.finished=true;
+    if(manualPreload)onStatus('En pausa · reserva preparada');
     if(!s.started){const range=sb.buffered;if(!range.length)throw Error('No se recibió vídeo reproducible.');s.started=true;media.currentTime=Math.max(range.start(0),Math.min(s.at,range.end(range.length-1)-.01));playFrames(s);if(wanted)void requestPlay(s);}
-    resumeRefill();if(ms.readyState==='open'&&!sb.updating)ms.endOfStream();
+    resumeRefill();if(ms.readyState==='open'&&!sb.updating)ms.endOfStream();report();
    })().catch(e=>{if(valid(s))fail(e);});
    // Some browsers require play() during the tap itself; after the initial
    // buffer it is requested again. Never bypass autoplay restrictions.
@@ -190,8 +208,8 @@ export function createNativeController({mb,video,tracks,selected,media,first,dur
  signal?.addEventListener('abort',dispose,{once:true});
  return {
   get duration(){return duration},get position(){return current()},get playing(){return wanted||loading},
-  play(){if(disposed||wanted)return;if(current()>=duration-.08){void startSession(0,true);return;}wanted=true;if(session){loading=!session.started;report();if(session.started)void requestPlay(session);}else void startSession(position,true);},
-  pause(){position=current();wanted=loading=false;if(session)session.refilling=false;media.pause();onStatus('En pausa');report();},
+  play(){if(disposed||wanted)return;manualPreload=suspendPreload=false;if(current()>=duration-.08){void startSession(0,true);return;}wanted=true;if(session){loading=!session.started;report();if(session.started)void requestPlay(session);}else void startSession(position,true);},
+  pause({preload=true}={}){position=current();wanted=loading=false;manualPreload=preload;suspendPreload=!preload;if(session)session.refilling=false;media.pause();const range=bufferedRange(media.buffered,position),ready=session?.finished||!!range&&range.end-position>=Math.min(pauseAhead,duration-position)-.05;onStatus(preload?(ready?'En pausa · reserva preparada':'En pausa · acumulando datos…'):'En pausa');report();},
   seek(value){const next=clamp(value),resume=wanted;position=next;if(session?.started&&bufferedRange(media.buffered,next)){session.refilling=false;media.currentTime=next;report();if(resume)void requestPlay(session);}else void startSession(next,resume);},
   setVolume(v){volume=Math.max(0,Math.min(1,Number(v)||0));media.volume=volume;},
   async selectAudio(index){const t=tracks[index];if(!t||t.codec!=='aac'||!t.nativeSupported)return false;if(index===trackIndex)return true;const p=current(),resume=wanted;trackIndex=index;mime=t.mime;onTracks?.(tracks.map(({index,label,supported})=>({index,label,supported})),index);await startSession(p,resume);return true;},
